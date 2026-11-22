@@ -603,10 +603,24 @@ fn append_type_token(it: &TypeInterner, sb: &StringBuilder, ty: Ty, reg: &Nomina
                 append_type_token(it, sb, it.child_at(nn.args, i), reg)
             }
         }
+        NFunc(f) => append_func_token(it, sb, &f, reg)
         NVoid => sb.append("void")
         NNever => sb.append("never")
         _ => sb.append("t")
     }
+}
+
+// A function type's token spells its kind, arity, each parameter's mode and type, and its return:
+// an owned closure, a FLang function value and a C code pointer of one signature lower differently.
+fn append_func_token(it: &TypeInterner, sb: &StringBuilder, f: &NFuncNode, reg: &NominalRegistry) {
+    sb.append(if f.owned { "ofn" } else if f.conv == FnConv.ConvC { "cfn" } else { "fn" })
+    sb.append(f.params.len as u64)
+    for i in 0..f.params.len {
+        sb.append(if moves_at(f, i) { "_mv_" } else { "_" })
+        append_type_token(it, sb, it.child_at(f.params, i), reg)
+    }
+    sb.append("_to_")
+    append_type_token(it, sb, f.ret, reg)
 }
 
 fn prim_token(p: PrimitiveKind) String {
