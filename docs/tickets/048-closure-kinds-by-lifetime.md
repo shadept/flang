@@ -116,19 +116,24 @@ capture out is refused. What is new is that the value is frame-bound.
 ### Frame-bound values
 
 A value is frame-bound when it may borrow bindings of a frame: a closure that captures by
-reference, any `fn(...)` value, and any struct, enum, tuple or instantiation that holds one.
-`FilterIter(I)`, which stores `f: fn(I.Item) bool`, is frame-bound; so is `List(fn() i32)`.
-Derivation is the one non-copyable uses: one frame-bound part makes the whole frame-bound. In a
-generic body, a type that mentions a type parameter counts as frame-bound, as it counts as
-non-copyable (RFC-033).
+reference, any `fn(...)` value, and any struct, enum, tuple or array that holds one by value, or
+any instance with one among its type arguments, since a container keeps its elements behind a
+pointer its fields do not type. `FilterIter(I)`, which stores `f: fn(I.Item) bool`, is
+frame-bound; so is `List(fn() i32)`. One frame-bound part makes the whole frame-bound.
+
+References are leaves, as they are for copyability: a `&T` is not frame-bound whatever `T` is.
+Otherwise `Allocator`, which reaches a table of `fn` fields through a reference, would make every
+container frame-bound. Where a reference points is tracked instead (Roots, below). A type
+parameter is a leaf too: in a generic body a value of a parameter type comes from the caller,
+whose own check covers where it goes, so its home is never deeper than the parameter list.
 
 Each frame-bound value has a **home block**, the innermost block among the bindings it borrows:
 
 - a lambda: the innermost block declaring a binding it captures, where a parameter binding counts
   as declared in the function's top block, since its slot dies with the call; none when it
   captures nothing;
-- a frame-bound value read from a parameter: the parameter list. It borrows only what the caller
-  lent;
+- a frame-bound value read from a parameter or a context field: the parameter list. It borrows
+  only what the caller, or an enclosing rebind, lent;
 - a binding: the innermost home among everything assigned to it or stored into a place rooted at
   it;
 - an aggregate or a call result: the innermost home among its frame-bound parts and arguments.
@@ -141,23 +146,35 @@ not:
   parameter list goes back to the caller, which gives the call result the innermost home among
   its arguments: `filter` returns the `fn` it was given inside its adapter;
 - be stored where it outlives its home block: assigned into a place whose root is declared
-  outside that block, or passed by `move` to a call one of whose `&` arguments refers to a place
-  rooted outside that block (`kept.push(v)`);
+  outside that block, initialize a binding of an enclosing block, or be passed to a call one of
+  whose `&` arguments refers to a place rooted outside that block (`kept.push(v)`). The call's
+  arguments are counted together; its callee is not, since calling a closure stores nothing into
+  its arguments;
 - be captured by copy;
 - initialize a module-level `const`.
 
-**Roots.** A place's root is read where the store is written, as for `move` (spec 3.2). It is a
-local, or a parameter; what a `&T` parameter refers to is rooted at the parameter list, so storing
-a frame-bound parameter through another parameter is left to the caller, whose own check compares
-the arguments. A place reached through a local reference binding, a `for &x` binding, a call
-result or a dereference has no known root and counts as outside every block, so a value with a
-home is never stored through one: `const p = &kept` then `p.push(v)` is refused as `kept.push(v)`
-is. A lambda is checked as a function whose captured bindings are declared outside its parameter
+**Roots.** A place's root is read where the store is written, as for `move` (spec 3.2):
+
+- a local or a parameter binding, at its block;
+- through a `&T` parameter, the parameter list, so storing a frame-bound parameter through another
+  parameter is left to the caller, whose own check compares the arguments;
+- through a reference binding, where the reference was taken: `const p = &kept` roots
+  `p.push(v)` at `kept`, and `for &x in xs` roots stores through `x` at `xs`. A binding assigned
+  references to two different places keeps the outermost and can no longer name it, so it counts
+  as the parameter list;
+- through a cast, unchecked: a cast erases what the type system tracks, as type erasure, FFI and
+  the allocator boundary already do;
+- through any other reference (a call result, a field holding a reference), the parameter list:
+  storage the frame cannot trace belongs to the caller's world, as references do (spec 3.6). What
+  the caller lent may be stored there; what borrows this frame may not.
+
+A lambda is checked as a function whose captured bindings are declared outside its parameter
 list, so `{ c => kept.push(c) }` with a frame-bound `c` is refused in its own body: its caller
 cannot see where `kept` lives.
 
-The check walks one function's blocks and only where frame-bound values occur. It is RFC-099's
-rule set for `#stack` bindings, derived instead of declared.
+The check walks a function's body once, and again only while a binding's home or target changes:
+homes only grow and targets only shrink, so the walks reach a fixpoint, and the last one reports.
+It is RFC-099's rule set for `#stack` bindings, derived instead of declared.
 
 ### `#scoped fn`: closures bounded by a scope
 
@@ -195,7 +212,8 @@ captures are copyable and read-only, so a copy needs no release. A generic `$F` 
   own RFC, with locks and atomics (SH-87). Scoping settles lifetimes, not sharing.
 - **Closures of unknown lifetime** (Swift's `@escaping`): a kind that copies every capture and
   may be stored anywhere. No stdlib function needs one; it comes with a use case, together with
-  who owns and releases the stored copy.
+  who owns and releases the stored copy. Until then, a function that stores a `fn` parameter
+  through a reference it cannot trace is unchecked (Roots).
 - **Declared stack-only types** (RFC-099 part 1) for values that are frame-bound for reasons other
   than a closure, such as a cursor into a local array.
 
@@ -210,8 +228,8 @@ fn summarize(orders: &List(Order), vip: &Set(CustomerId)) Summary {
     let total = 0i64
     let vip_count = 0usize
     orders.each {
-        total += it.amount                         // borrows and writes `total`
-        if vip.contains(it.customer) { vip_count += 1 }
+        total = total + it.amount                  // borrows and writes `total`
+        if vip.contains(it.customer) { vip_count = vip_count + 1 }
     }
     return Summary { total, vip_count }
 }
@@ -223,7 +241,7 @@ fn summarize(orders: &List(Order), vip: &Set(CustomerId)) Summary {
 fn vip_total(orders: &List(Order), vip: &Set(CustomerId)) i64 {
     const big = orders.iter().filter { vip.contains(it.customer) }
     let total = 0i64
-    for o in big { total += o.amount }
+    for o in big { total = total + o.amount }
     return total
 }
 
@@ -279,7 +297,7 @@ fn start_all(s: &Scope, urls: &List(OwnedString)) {
     let n = 0
     for &url in urls {
         s.launch { fetch(url) }                    // `s` is a plain parameter: copies `url`
-        s.launch { n += 1 }
+        s.launch { n = n + 1 }
         // error: `n` is copied, since a task may outlive `start_all`, and a copy is read-only
     }
 }
@@ -314,10 +332,10 @@ const event = select {
 
 ## Error codes
 
-New entries in `docs/error-codes.md`, numbered when implemented:
+New entries in `docs/error-codes.md`; the ones without a number are numbered when implemented:
 
-- a frame-bound value returned that borrows the function's own bindings;
-- a frame-bound value stored where it outlives its home block, or in a module-level `const`;
+- E2166: a frame-bound value returned that borrows the function's own bindings;
+- E2167: a frame-bound value stored where it outlives its home block, or in a module-level `const`;
 - a frame-bound value captured by copy;
 - a non-copyable value captured by copy;
 - a write to a copied capture;

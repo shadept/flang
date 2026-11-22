@@ -991,8 +991,7 @@ test "map_values filter each any all count" {
     assert_eq(evens.get(2u32).unwrap(), 2i32, "the right entry survived")
 
     let sum = 0i32
-    let sum_ref = &sum
-    d.each { k, v => sum_ref.* = sum_ref.* + v }
+    d.each { k, v => sum = sum + v }
     assert_eq(sum, 6i32, "each visited every entry")
 
     assert_true(d.any { k, v => v > 2 }, "one value exceeds 2")

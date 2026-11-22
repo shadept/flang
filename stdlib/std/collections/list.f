@@ -1245,10 +1245,8 @@ test "each and count" {
     xs.push(2i32)
     xs.push(3i32)
 
-    // Captures are by value and read-only: mutate through a captured reference.
     let sum = 0i32
-    let sum_ref = &sum
-    xs.each { sum_ref.* = sum_ref.* + it }
+    xs.each { sum = sum + it }
     assert_eq(sum, 6i32, "each visited every element")
 
     assert_eq(xs.count(test_is_even), 1 as usize, "one even element")

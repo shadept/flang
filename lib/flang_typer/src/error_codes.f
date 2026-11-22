@@ -61,6 +61,12 @@ pub const E_PUB_NESTED_TYPE: String = "E2164"
 // Type arguments on a type that takes none, or a count other than its parameters.
 pub const E_TYPE_ARG_COUNT: String = "E2165"
 
+// A frame-bound value returned while it borrows the function's own bindings (RFC-048).
+pub const E_FRAME_BOUND_RETURN: String = "E2166"
+
+// A frame-bound value stored where it outlives a binding it borrows (RFC-048).
+pub const E_FRAME_BOUND_STORE: String = "E2167"
+
 // A bound on a generic alias's parameter (RFC-047).
 
 // Duplicate declarations the reference rejects at their declaration site: a struct field name twice

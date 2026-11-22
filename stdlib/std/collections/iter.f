@@ -1044,12 +1044,9 @@ test "consumers: fold each count any all find position last" {
     assert_eq(xs.iter().fold(0i32) { a, x => a + x }, 6i32, "fold sums")
     assert_eq(xs.iter().reduce { a, x => a + x }.unwrap(), 6i32, "seeded reduce agrees")
 
-    // Captures are by value and read-only (RFC-014): to mutate outer state from `each`, capture a
-    // reference and write through it.
     let sum = 0i32
-    let sum_ref = &sum
-    xs.iter().each { sum_ref.* = sum_ref.* + it }
-    assert_eq(sum, 6i32, "each visits every element via the captured reference")
+    xs.iter().each { sum = sum + it }
+    assert_eq(sum, 6i32, "each visits every element")
 
     assert_eq(xs.iter().count(), 3 as usize, "count consumes all")
     assert_eq(xs.iter().count(is_even), 1 as usize, "predicate count")

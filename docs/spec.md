@@ -506,12 +506,12 @@ Variables are valid from declaration to end of enclosing block. A binding of a c
 
 ### 3.6 Safety Model
 
-The compiler enforces two things: scoped mutability (§8) and the ownership of non-copyable values (§3.2, §3.5). For a non-copyable value, a moved binding is not used again (E2123), a live one is not overwritten (E2126), so a consuming `deinit` or `close` cannot run twice; a temporary reaches an owner (E2132); and one call cannot release or grow a value that another of its arguments reads (E2133). The following are the programmer's responsibility:
+The compiler enforces three things: scoped mutability (§8), the ownership of non-copyable values (§3.2, §3.5), and that a frame-bound value does not outlive the bindings it borrows (§7.3). For a non-copyable value, a moved binding is not used again (E2123), a live one is not overwritten (E2126), so a consuming `deinit` or `close` cannot run twice; a temporary reaches an owner (E2132); and one call cannot release or grow a value that another of its arguments reads (E2133). The following are the programmer's responsibility:
 
 - Double-free and use-after-free of copyable data, and of storage reached through a reference (`&T` is not tracked)
 - Aliased mutation with no owned state in the overlap
 - Data races
-- Dangling references (String views and `&T` must not outlive the storage they point into; a closure must not outlive its captures, §7.3)
+- Dangling references (String views and `&T` must not outlive the storage they point into), and a frame-bound value stored through a reference the compiler cannot trace (§7.3)
 - Inside a module's own `owned` storage, reading a slot again after moving out of it (§3.2)
 
 ---
@@ -988,12 +988,31 @@ A lambda with no captured names desugars to a synthesised module-level function.
 
 **Capture rules** (RFC-033):
 - Every capture is by reference. The closure sees the binding's current value when it runs, and an assignment inside the body (`c = c + 1`, `xs.push(v)`, `&c`) writes the enclosing binding.
-- A closure that outlives a captured binding dangles, as a returned `&local` does (§3.6).
+- A closure that captures is frame-bound and cannot outlive what it captures (below).
 - Moving a capture out of the closure is refused (E2131); a capture of a parameter without `move` stays read-only. The body is otherwise checked like any function body.
 - A nested closure captures through the enclosing one: a name from further out is taken from the enclosing closure's environment.
 - A capturing closure has an anonymous nominal type. It converts to a function type its signature fits, as any callable does (below), or travels through a generic parameter (`fn apply(f: $F, x: i32) i32 { return f(x) }`), which instantiates per closure type and calls its body directly.
 
-**Function values** (RFC-037). `fn(P1, ..., Pn) R` is the type of any callable of that shape. A named function, a lambda and a capturing closure convert to it where a value of that type is expected: an argument, an initializer, a field, a context field. The value is a pair, `{ code, env }`: `code` is the callable's body and `env` its state, null for a named function or a non-capturing lambda and the closure's address for a capturing one. A function that takes `fn(...)` is compiled once, whatever is passed. The value borrows the closure it was made from and owns nothing, so it is copyable and lives no longer than the frame that made the closure; one made from a named function or a non-capturing lambda is valid anywhere. An overloaded name converts to the overload whose signature is the function type. Parameters and return match exactly, except that a reading parameter of a copyable type fills a `move` slot: the value handed over needs no release. A `move` parameter never fills a reading slot, whose caller lends its own storage. An unannotated lambda parameter takes the mode of the slot it fills, so `opt.map { it.len }` owns its payload.
+**Function values** (RFC-037). `fn(P1, ..., Pn) R` is the type of any callable of that shape. A named function, a lambda and a capturing closure convert to it where a value of that type is expected: an argument, an initializer, a field, a context field. The value is a pair, `{ code, env }`: `code` is the callable's body and `env` its state, null for a named function or a non-capturing lambda and the closure's address for a capturing one. A function that takes `fn(...)` is compiled once, whatever is passed. The value borrows the closure it was made from and owns nothing, so it is copyable and frame-bound (below); one made from a named function or a non-capturing lambda borrows nothing and is valid anywhere. An overloaded name converts to the overload whose signature is the function type. Parameters and return match exactly, except that a reading parameter of a copyable type fills a `move` slot: the value handed over needs no release. A `move` parameter never fills a reading slot, whose caller lends its own storage. An unannotated lambda parameter takes the mode of the slot it fills, so `opt.map { it.len }` owns its payload.
+
+**Frame-bound values** (RFC-048). A value is frame-bound when it may borrow bindings of a call frame: a capturing closure, a `fn(...)` value, and any struct, enum, tuple, array or instance holding one, by value or among its type arguments (`FilterIter(I)`, `List(fn() i32)`). References are leaves: a `&T` is not frame-bound whatever `T` is. A `#foreign fn` value is not frame-bound. A type parameter is not either: in a generic body its values come from the caller, which checks where they go.
+
+Each frame-bound value has a home, the innermost block among the bindings it borrows: for a closure, the innermost block declaring a binding it captures, a parameter binding counting as the function's top block; for a value read from a parameter or a context field, the parameter list; for a binding, the innermost home among everything assigned or stored into it; for an aggregate or a call result, the innermost home among its parts and arguments. A value borrowing nothing has no home and goes anywhere. Otherwise:
+
+- It is not returned while its home is a block of the function body (E2166). A value whose home is the parameter list goes back to the caller: `filter` returns the `fn` it was given inside its adapter.
+- It is not stored where it outlives its home (E2167): assigned into a place rooted in an enclosing block, initializing a binding of an enclosing block, or passed to a call whose `&` argument points into an enclosing block (`kept.push(v)`, the call's arguments counted together, not its callee).
+- A place's root is read where the store is written. Through a reference binding it is where the reference was taken (`const p = &kept` roots `p.push(v)` at `kept`); through a cast it is unchecked, as type erasure is; through any other reference (a call result, a field) it is the caller's: what the caller lent may be stored there, what borrows this frame may not.
+- A lambda body is checked as a function whose captures are declared outside it, so a lambda cannot store its parameter into a binding it captures.
+
+```flang
+for i in 0..3 {
+    const v = i * 10
+    fs.push({ => v })            // E2167: `v` ends with the iteration, `fs` outlives it
+}
+fn multiples(xs: &List(i32), k: i32) FilterIter(SliceIterator(i32)) {
+    return xs.iter().filter { it % k == 0 }    // E2166: `k`'s slot ends with the call
+}
+```
 
 **Parameter type inference** mirrors anonymous-struct rules. Each unannotated parameter must have its type inferable from one of:
 - the corresponding parameter type at the call site (typed callback parameter, e.g. passing the lambda to `map(fn(T) U)`),

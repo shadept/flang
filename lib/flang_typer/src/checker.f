@@ -48,6 +48,7 @@ import flang_parser.projector
 import flang_typer.env
 import flang_typer.error_codes
 import flang_typer.fqn_map
+import flang_typer.frame_bound
 import flang_typer.function_registry
 import flang_typer.inference_engine
 import flang_typer.inference_results
@@ -4243,6 +4244,7 @@ fn check_test_body(self: &Checker, td: &TestDecl) {
 
     const _body_ty = check_block(self, td.body)
     own_check_body(self, td.body, null, false, false)
+    fb_check_body(self, td.body, null, false)
 
     let _r = self.fn_stack.pop()
     self.engine.exit_level()
@@ -4321,6 +4323,7 @@ fn check_function_body(self: &Checker, fd: &FunctionDecl) {
     if !self.skip_ownership {
         own_check_body(self, body, Some(fd.params), !ret_is_void
             and !ret_is_never, is_intrinsic_directive(fd.directives))
+        fb_check_body(self, body, Some(fd.params), !ret_is_void and !ret_is_never)
     }
 
     let _r = self.fn_stack.pop()
@@ -7178,6 +7181,7 @@ fn is_ownership_code(code: String) bool {
         or code == E_ASSIGN_OVER_LIVE or code == E_PARTIAL_MOVE or code == E_CONSUMING_RECEIVER
         or code == E_NOT_OWNED or code == E_RVALUE_NO_OWNER or code == E_MOVE_AND_LEND
         or code == E_BOUND_UNSATISFIED or code == E_SLOT_NOT_REFILLED or code == E_UNBOUNDED_CALL
+        or code == E_FRAME_BOUND_RETURN or code == E_FRAME_BOUND_STORE
 }
 
 fn instantiate(
@@ -17585,6 +17589,656 @@ fn own_if_directive(self: &Checker, p: &OwnPass, ifd: &IfDirectiveStmt) {
         }
         _ => {}
     }
+}
+
+// ── frame-bound values (RFC-048) ─────────────────────────────────────
+
+const FB_OUTSIDE: u32 = 0
+const FB_PARAMS: u32 = 1
+const FB_TOP: u32 = 2
+const FB_TRUSTED: u32 = 4294967295
+
+// Depths count blocks from the parameter list: what lives at depth `d` dies with the block at that
+// depth. A value may be stored only at a root at least as deep as its home.
+type FbHome = struct {
+    depth: u32
+    via: String
+}
+
+type FbRoot = struct {
+    depth: u32
+    decl: NodeId?
+}
+
+type FbBinding = struct {
+    depth: u32
+    home: FbHome
+    // Where a reference or slice binding points; `decl` is null once two targets disagree.
+    target: FbRoot
+    // A pattern binding names its scrutinee's storage, so a store into it is a store into that.
+    alias: NodeId?
+}
+
+type FbPass = struct {
+    bindings: Dict(NodeId, FbBinding)
+    tracked: Dict(Ty, bool)
+    depth: u32
+    round: u32
+    changed: bool
+    nonzero: bool
+    report: bool
+}
+
+// A specialization's body is not checked: a value of a type parameter came from the caller, which
+// checked where it goes.
+fn fb_check_body(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, returns: bool) {
+    if self.spec_depth > 0 {
+        return
+    }
+    fb_run(self, body, params, returns)
+}
+
+// Homes only grow and targets only shrink, so the rounds reach a fixpoint; the last walk reports.
+fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, returns: bool) {
+    let p = FbPass {
+        bindings = dict(),
+        tracked = dict(),
+        depth = FB_PARAMS,
+        round = 0,
+        changed = false,
+        nonzero = false,
+        report = false,
+    }
+    defer p.bindings.deinit()
+    defer p.tracked.deinit()
+    params match {
+        Some(ps) => fb_bind_params(self, &p, ps)
+        None => {}
+    }
+    loop {
+        p.changed = false
+        fb_body(self, &p, body, returns)
+        p.round = p.round + 1
+        if !p.changed {
+            break
+        }
+    }
+    if !p.nonzero {
+        return
+    }
+    p.report = true
+    fb_body(self, &p, body, returns)
+}
+
+fn fb_bind_params(self: &Checker, p: &FbPass, params: FunctionParam[]) {
+    for &prm in params {
+        p.bindings.set(
+            self.node_of(prm.span),
+            FbBinding {
+                depth = FB_TOP,
+                home = FbHome { depth = FB_PARAMS, via = prm.name },
+                target = FbRoot { depth = FB_PARAMS, decl = null },
+                alias = null,
+            },
+        )
+    }
+}
+
+fn fb_body(self: &Checker, p: &FbPass, body: &BlockExpr, returns: bool) {
+    p.depth = FB_PARAMS
+    const h = fb_block(self, p, body)
+    if returns {
+        fb_check_return(self, p, h, expr_span_of_trailing(body))
+    }
+}
+
+fn expr_span_of_trailing(body: &BlockExpr) SourceSpan {
+    return body.trailing match {
+        Some(t) => expr_span(t)
+        None => body.span
+    }
+}
+
+fn fb_none() FbHome {
+    return FbHome { depth = FB_OUTSIDE, via = "" }
+}
+
+fn fb_max(a: FbHome, b: FbHome) FbHome {
+    return if b.depth > a.depth { b } else { a }
+}
+
+fn fb_block(self: &Checker, p: &FbPass, blk: &BlockExpr) FbHome {
+    p.depth = p.depth + 1
+    for i in 0..blk.stmts.len {
+        fb_stmt(self, p, &blk.stmts[i])
+    }
+    const h = blk.trailing match {
+        Some(t) => fb_expr(self, p, t)
+        None => fb_none()
+    }
+    p.depth = p.depth - 1
+    return h
+}
+
+fn fb_stmt(self: &Checker, p: &FbPass, st: &Stmt) {
+    st.* match {
+        Let(ls) => fb_let(self, p, &ls)
+        Expression(es) => {
+            const _h = fb_expr(self, p, es.expr)
+        }
+        Return(rs) => rs.value match {
+            Some(e) => fb_check_return(self, p, fb_expr(self, p, e), expr_span(e))
+            None => {}
+        }
+        Defer(ds) => {
+            const _h = fb_expr(self, p, ds.expr)
+        }
+        For(fs) => fb_for(self, p, &fs)
+        While(ws) => {
+            const _c = fb_expr(self, p, ws.condition)
+            const _b = fb_block(self, p, ws.body)
+        }
+        Loop(ls) => {
+            const _b = fb_block(self, p, ls.body)
+        }
+        IfDirective(ifd) => directive_outcome(self, &ifd) match {
+            Active(active) => {
+                const stmts = if active { ifd.then_stmts } else { ifd.else_stmts }
+                for i in 0..stmts.len {
+                    fb_stmt(self, p, &stmts[i])
+                }
+            }
+            _ => {}
+        }
+        _ => {}
+    }
+}
+
+fn fb_let(self: &Checker, p: &FbPass, ls: &LetStmt) {
+    const decl = self.node_of(ls.name_span)
+    const h = ls.init match {
+        Some(e) => fb_expr(self, p, e)
+        None => fb_none()
+    }
+    const target = ls.init match {
+        Some(e) => fb_referent(self, p, e)
+        None => FbRoot { depth = FB_TRUSTED, decl = null }
+    }
+    fb_declare(p, decl, p.depth, h, target, null)
+    fb_check_store(self, p, h, FbRoot { depth = p.depth, decl = Some(decl) }, ls.name_span)
+}
+
+// The loop variable lives in the body's block. Through `for &x` it points into the iterable.
+fn fb_for(self: &Checker, p: &FbPass, fs: &ForStmt) {
+    const h = fb_expr(self, p, fs.iterable)
+    const target = if fs.by_ref {
+        fb_root(self, p, fs.iterable)
+    } else {
+        FbRoot { depth = FB_OUTSIDE, decl = null }
+    }
+    const home = if fb_tracked_at(self, p, fs.var_span) { h } else { fb_none() }
+    fb_declare(p, self.node_of(fs.var_span), p.depth + 1, home, target, null)
+    const _b = fb_block(self, p, fs.body)
+}
+
+fn fb_declare(p: &FbPass, decl: NodeId, depth: u32, home: FbHome, target: FbRoot, alias: NodeId?) {
+    const old = p.bindings.get(decl)
+    if old.is_none() {
+        p.bindings.set(
+            decl,
+            FbBinding { depth = depth, home = home, target = target, alias = alias },
+        )
+        p.changed = true
+        return
+    }
+    fb_raise(p, decl, home)
+    fb_retarget(p, decl, target)
+}
+
+fn fb_raise(p: &FbPass, decl: NodeId, home: FbHome) {
+    const b = p.bindings.get_ref(decl)
+    if b.is_none() or home.depth <= b.unwrap().home.depth {
+        return
+    }
+    b.unwrap().home = home
+    p.changed = true
+    b.unwrap().alias match {
+        Some(a) => fb_raise(p, a, home)
+        None => {}
+    }
+}
+
+fn fb_retarget(p: &FbPass, decl: NodeId, target: FbRoot) {
+    const b = p.bindings.get_ref(decl)
+    if b.is_none() {
+        return
+    }
+    const old = b.unwrap().target
+    const same_decl = old.decl.is_some() and target.decl.is_some()
+        and old.decl.unwrap() == target.decl.unwrap()
+    const next = FbRoot { depth = if target.depth < old.depth { target.depth } else { old.depth }, decl = if same_decl
+        or old.depth == FB_TRUSTED { target.decl } else { null } }
+    if next.depth == old.depth and next.decl == old.decl {
+        return
+    }
+    b.unwrap().target = next
+    p.changed = true
+}
+
+fn fb_check_return(self: &Checker, p: &FbPass, h: FbHome, span: SourceSpan) {
+    if !p.report or h.depth <= FB_PARAMS {
+        return
+    }
+    push_diag_e(
+        self,
+        span,
+        E_FRAME_BOUND_RETURN,
+        $"this value borrows `{h.via}`, which ends when the function returns, so it cannot be returned: a closure capturing by reference stays in the frame of what it captures",
+    )
+}
+
+// A store at `root` keeps the value as long as the root lives; the root's binding now holds it.
+fn fb_check_store(self: &Checker, p: &FbPass, h: FbHome, root: FbRoot, span: SourceSpan) {
+    if h.depth == FB_OUTSIDE {
+        return
+    }
+    if h.depth > root.depth {
+        if p.report {
+            push_diag_e(
+                self,
+                span,
+                E_FRAME_BOUND_STORE,
+                $"this value borrows `{h.via}` and is stored where it outlives `{h.via}`: a closure capturing by reference cannot leave the block of what it captures",
+            )
+        }
+        return
+    }
+    root.decl match {
+        Some(d) => fb_raise(p, d, h)
+        None => {}
+    }
+}
+
+fn fb_tracked_at(self: &Checker, p: &FbPass, span: SourceSpan) bool {
+    const t = own_type(self, span)
+    return t match {
+        Some(ty) => fb_tracked(self, p, ty)
+        None => false
+    }
+}
+
+// A reference or slice carries the home of what it views.
+fn fb_tracked(self: &Checker, p: &FbPass, ty: Ty) bool {
+    let peeled = peel_refs(self, ty)
+    ty_node(self, peeled) match {
+        NNominal(nn) => slice_element(self, &nn) match {
+            Some(elem) => peeled = peel_refs(self, elem)
+            None => {}
+        }
+        _ => {}
+    }
+    const t = self.engine.zonk(peeled)
+    const known = p.tracked.get(t)
+    if known.is_some() {
+        return known.unwrap()
+    }
+    const fb = is_frame_bound_ty(&self.engine.interner, &self.nominals, &self.closures, t)
+    p.tracked.set(t, fb)
+    return fb
+}
+
+fn fb_expr(self: &Checker, p: &FbPass, e: &Expr) FbHome {
+    const h = fb_inner(self, p, e)
+    if h.depth == FB_OUTSIDE or !fb_tracked_at(self, p, expr_span(e)) {
+        return fb_none()
+    }
+    p.nonzero = true
+    return h
+}
+
+fn fb_inner(self: &Checker, p: &FbPass, e: &Expr) FbHome {
+    const sugar = self.results.desugars.get(self.node_of(expr_span(e)))
+    if sugar.is_some() {
+        return fb_block(self, p, sugar.unwrap())
+    }
+    return e.* match {
+        Identifier(id) => fb_ident(self, p, &id)
+        Move(m) => fb_expr(self, p, m.operand)
+        MemberAccess(ma) => fb_member(self, p, &ma)
+        NullPropagation(np) => fb_expr(self, p, np.receiver)
+        Index(ix) => {
+            const _i = fb_expr(self, p, ix.index)
+            fb_expr(self, p, ix.receiver)
+        }
+        Dereference(d) => fb_expr(self, p, d.operand)
+        AddressOf(a) => fb_expr(self, p, a.operand)
+        Cast(c) => fb_expr(self, p, c.operand)
+        Unary(u) => fb_expr(self, p, u.operand)
+        Binary(b) => fb_max(fb_expr(self, p, b.lhs), fb_expr(self, p, b.rhs))
+        Coalesce(c) => fb_max(fb_expr(self, p, c.lhs), fb_expr(self, p, c.rhs))
+        Try(t) => fb_expr(self, p, t.operand)
+        Range(r) => {
+            r.start match { Some(s) => { const _s = fb_expr(self, p, s) }, None => {} }
+            r.end match { Some(x) => { const _x = fb_expr(self, p, x) }, None => {} }
+            fb_none()
+        }
+        Call(c) => fb_call(self, p, &c)
+        StructLit(sl) => fb_struct_lit(self, p, &sl)
+        TupleLit(tl) => fb_exprs(self, p, tl.elements)
+        ArrayLit(al) => al.kind match {
+            Elements(els) => fb_exprs(self, p, els)
+            Repeat(r) => {
+                const _n = fb_expr(self, p, r.count)
+                fb_expr(self, p, r.value)
+            }
+        }
+        Assignment(a) => fb_assign(self, p, &a)
+        Block(b) => fb_block(self, p, &b)
+        If(ife) => fb_if(self, p, &ife)
+        Match(m) => fb_match(self, p, &m)
+        Lambda(lam) => fb_lambda(self, p, &lam)
+        ContextBind(cb) => {
+            for &a in cb.args {
+                a.* match {
+                    Positional(x) => { const _x = fb_expr(self, p, x) }
+                    Named(n) => { const _x = fb_expr(self, p, n.value) }
+                }
+            }
+            fb_block(self, p, cb.body)
+        }
+        _ => fb_none()
+    }
+}
+
+fn fb_exprs(self: &Checker, p: &FbPass, es: Expr[]) FbHome {
+    let h = fb_none()
+    for &x in es {
+        h = fb_max(h, fb_expr(self, p, x))
+    }
+    return h
+}
+
+fn fb_struct_lit(self: &Checker, p: &FbPass, sl: &StructLiteralExpr) FbHome {
+    let h = fb_none()
+    for &f in sl.fields {
+        f.value match {
+            Some(v) => h = fb_max(h, fb_expr(self, p, v))
+            None => {}
+        }
+    }
+    return h
+}
+
+// A name outside the table is a capture or a global, which outlives everything in this frame.
+fn fb_ident(self: &Checker, p: &FbPass, id: &IdentifierExpr) FbHome {
+    const decl = own_local_decl(self, self.node_of(id.span))
+    if decl.is_none() {
+        return fb_none()
+    }
+    return p.bindings.get(decl.unwrap()) match {
+        Some(b) => b.home
+        None => fb_none()
+    }
+}
+
+// A context field is lent by an enclosing rebind, as a parameter is by the caller.
+fn fb_member(self: &Checker, p: &FbPass, ma: &MemberAccessExpr) FbHome {
+    return ma.receiver.* match {
+        Context(_) => FbHome { depth = FB_PARAMS, via = ma.member }
+        _ => fb_expr(self, p, ma.receiver)
+    }
+}
+
+// What the place `e` is stored into belongs to.
+fn fb_root(self: &Checker, p: &FbPass, e: &Expr) FbRoot {
+    return e.* match {
+        Identifier(id) => {
+            const decl = own_local_decl(self, self.node_of(id.span))
+            const b = decl.flat_map { p.bindings.get(it) }
+            b match {
+                Some(found) => FbRoot { depth = found.depth, decl = decl }
+                None => FbRoot { depth = FB_OUTSIDE, decl = null }
+            }
+        }
+        MemberAccess(ma) => fb_root_through(self, p, ma.receiver)
+        Index(ix) => fb_root_through(self, p, ix.receiver)
+        Dereference(d) => fb_referent(self, p, d.operand)
+        Move(m) => fb_root(self, p, m.operand)
+        _ => FbRoot { depth = FB_OUTSIDE, decl = null }
+    }
+}
+
+// A field or element of `base`: of the storage it points to when `base` is a reference or a slice.
+fn fb_root_through(self: &Checker, p: &FbPass, base: &Expr) FbRoot {
+    return if fb_is_view(self, expr_span(base)) {
+        fb_referent(self, p, base)
+    } else {
+        fb_root(self, p, base)
+    }
+}
+
+fn fb_is_view(self: &Checker, span: SourceSpan) bool {
+    const t = own_type(self, span)
+    if t.is_none() {
+        return false
+    }
+    return ty_node(self, self.engine.resolve(t.unwrap())) match {
+        NRef(_) => true
+        NNominal(nn) => slice_element(self, &nn).is_some()
+        _ => false
+    }
+}
+
+// Where a reference or slice value points. A cast erases what the type system tracks, as FFI and
+// the allocator boundary do. Storage it cannot trace belongs to the caller's world, as references
+// do (spec 3.6): what the caller lent may be stored there, what borrows this frame may not.
+fn fb_referent(self: &Checker, p: &FbPass, e: &Expr) FbRoot {
+    const unknown = FbRoot { depth = FB_PARAMS, decl = null }
+    return e.* match {
+        Identifier(id) => {
+            const decl = own_local_decl(self, self.node_of(id.span))
+            const b = decl.flat_map { p.bindings.get(it) }
+            b match {
+                Some(found) => fb_usable_target(found.target)
+                None => unknown
+            }
+        }
+        AddressOf(a) => fb_root(self, p, a.operand)
+        Cast(_) => FbRoot { depth = FB_TRUSTED, decl = null }
+        Move(m) => fb_referent(self, p, m.operand)
+        Binary(b) => fb_referent(self, p, b.lhs)
+        _ => unknown
+    }
+}
+
+// A local target whose binding is unknown cannot record what is stored through it.
+fn fb_usable_target(t: FbRoot) FbRoot {
+    if t.decl.is_some() or t.depth == FB_TRUSTED or t.depth <= FB_PARAMS {
+        return t
+    }
+    return FbRoot { depth = FB_PARAMS, decl = null }
+}
+
+fn fb_assign(self: &Checker, p: &FbPass, a: &AssignmentExpr) FbHome {
+    const h = fb_expr(self, p, a.rhs)
+    const _l = fb_expr(self, p, a.lhs)
+    fb_check_store(self, p, h, fb_root(self, p, a.lhs), expr_span(a.rhs))
+    a.lhs.* match {
+        Identifier(id) => own_local_decl(self, self.node_of(id.span)) match {
+            Some(d) => fb_retarget(p, d, fb_referent(self, p, a.rhs))
+            None => {}
+        }
+        _ => {}
+    }
+    return fb_none()
+}
+
+fn fb_if(self: &Checker, p: &FbPass, ife: &IfExpr) FbHome {
+    const _c = fb_expr(self, p, ife.condition)
+    const t = fb_block(self, p, ife.then_branch)
+    const e = ife.else_branch match {
+        NoElse => fb_none()
+        Block(b) => fb_block(self, p, b)
+        If(inner) => fb_if(self, p, inner)
+    }
+    return fb_max(t, e)
+}
+
+fn fb_match(self: &Checker, p: &FbPass, m: &MatchExpr) FbHome {
+    const hs = fb_expr(self, p, m.scrutinee)
+    const root = fb_root(self, p, m.scrutinee)
+    let h = fb_none()
+    for &arm in m.arms {
+        p.depth = p.depth + 1
+        fb_bind_pattern(self, p, arm.pattern, hs, root)
+        arm.guard match {
+            Some(g) => {
+                const _g = fb_expr(self, p, g)
+            }
+            None => {}
+        }
+        h = fb_max(h, fb_expr(self, p, arm.body))
+        p.depth = p.depth - 1
+    }
+    return h
+}
+
+// A binding named into a place lives where the place does; into a temporary, in the arm.
+fn fb_bind_pattern(self: &Checker, p: &FbPass, pat: &Pattern, hs: FbHome, root: FbRoot) {
+    pat.* match {
+        Variable(v) => fb_bind_name(self, p, v.span, hs, root)
+        EnumVariant(ev) => {
+            for i in 0..ev.payloads.len {
+                fb_bind_pattern(self, p, &ev.payloads[i], hs, root)
+            }
+        }
+        Or(o) => {
+            for i in 0..o.alternatives.len {
+                fb_bind_pattern(self, p, &o.alternatives[i], hs, root)
+            }
+        }
+        Struct(st) => {
+            for &f in st.fields {
+                f.binding match {
+                    Some(sub) => fb_bind_pattern(self, p, sub, hs, root)
+                    None => fb_bind_name(self, p, f.span, hs, root)
+                }
+            }
+        }
+        Tuple(t) => {
+            for i in 0..t.elements.len {
+                fb_bind_pattern(self, p, &t.elements[i], hs, root)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fb_bind_name(self: &Checker, p: &FbPass, span: SourceSpan, hs: FbHome, root: FbRoot) {
+    const home = if fb_tracked_at(self, p, span) { hs } else { fb_none() }
+    const depth = if root.decl.is_some() { root.depth } else { p.depth }
+    const unknown = FbRoot { depth = FB_OUTSIDE, decl = null }
+    fb_declare(p, self.node_of(span), depth, home, unknown, root.decl)
+}
+
+// A lambda borrows the slots of what it captures; a parameter's slot is the function's top block.
+// Its body is checked once, as a function whose captures live outside it.
+fn fb_lambda(self: &Checker, p: &FbPass, lam: &LambdaExpr) FbHome {
+    const info = self.results.lambdas.get_ref(self.node_of(lam.span))
+    if info.is_none() {
+        return fb_none()
+    }
+    let h = fb_none()
+    for &cap in info.unwrap().captures {
+        p.bindings.get(cap.decl) match {
+            Some(b) => h = fb_max(h, FbHome { depth = b.depth, via = cap.name })
+            None => {}
+        }
+    }
+    if p.round == 0 {
+        const ret = self.engine.resolve(info.unwrap().ret)
+        const params = lam.params_at(info.unwrap().params.len)
+        fb_run(self, lam.body, Some(params), ret != TY_VOID and ret != TY_NEVER)
+    }
+    return h
+}
+
+// A value passed to a call may be kept wherever the call's reference arguments point, so it must
+// not outlive any of them; each one's binding now holds it. The callee itself is not kept: calling
+// a closure stores nothing into its arguments.
+fn fb_call(self: &Checker, p: &FbPass, c: &CallExpr) FbHome {
+    const callee = own_callee(self, c)
+    let args: List(FbArg) = list(c.args.len + 1)
+    defer args.deinit()
+    let h = fb_none()
+    c.callee.* match {
+        MemberAccess(ma) => {
+            if callee.ufcs {
+                const r = own_strip_move(ma.receiver)
+                const rh = fb_expr(self, p, r)
+                args.push(FbArg {
+                    expr = r,
+                    home = rh,
+                    mode = own_param_mode(self, &callee, 0, ""),
+                })
+            } else {
+                h = fb_expr(self, p, c.callee)
+            }
+        }
+        _ => h = fb_expr(self, p, c.callee)
+    }
+    let i = callee.shift
+    for &arg in c.args {
+        arg.* match {
+            Positional(e) => {
+                const slot = own_slot(&callee, e, i)
+                args.push(FbArg {
+                    expr = e,
+                    home = fb_expr(self, p, e),
+                    mode = own_param_mode(self, &callee, slot, ""),
+                })
+                i = i + 1
+            }
+            Named(n) => args.push(FbArg {
+                expr = n.value,
+                home = fb_expr(self, p, n.value),
+                mode = own_param_mode(self, &callee, 0, n.name),
+            })
+        }
+    }
+    let kept = fb_none()
+    let worst: usize? = null
+    for k in 0..args.len {
+        kept = fb_max(kept, args[k].home)
+        if worst.is_none() or args[k].home.depth > args[worst.unwrap()].home.depth {
+            worst = Some(k)
+        }
+    }
+    if kept.depth == FB_OUTSIDE {
+        return h
+    }
+    for &a in args {
+        if !a.mode.is_ref or !fb_tracked_at(self, p, expr_span(a.expr)) {
+            continue
+        }
+        const root = a.expr.* match {
+            AddressOf(x) => fb_root(self, p, x.operand)
+            _ => if fb_is_view(self, expr_span(a.expr)) {
+                fb_referent(self, p, a.expr)
+            } else {
+                fb_root(self, p, a.expr)
+            }
+        }
+        const span = if worst.is_some() { expr_span(args[worst.unwrap()].expr) } else { c.span }
+        fb_check_store(self, p, kept, root, span)
+    }
+    return fb_max(h, kept)
+}
+
+type FbArg = struct {
+    expr: &Expr
+    home: FbHome
+    mode: OwnMode
 }
 
 pub fn check_all(

@@ -293,8 +293,7 @@ test "set functional utilities" {
     assert_true(evens.contains(2i32), "the right one")
 
     let sum = 0i32
-    let sum_ref = &sum
-    s.each { sum_ref.* = sum_ref.* + it }
+    s.each { sum = sum + it }
     assert_eq(sum, 6i32, "each visited every element")
 
     assert_true(s.any { it > 2 }, "one element exceeds 2")

@@ -164,6 +164,25 @@ yet:
 
 ---
 
+### RFC-048 Frame-Bound Values: What the First Cut Leaves Out
+
+**Status:** Open
+**Affected:** `lib/flang_typer/src/checker.f` (frame-bound section), `lib/flang_typer/src/frame_bound.f`
+
+Frame-bound values are checked (spec 7.3, E2166, E2167). Not yet:
+
+- **Scoped closures.** `spawn`, `launch` and `select` arms still keep the `fn` value they are given,
+  so a task started in a loop reads the loop binding's one slot. `#scoped fn` (RFC-048) fixes it and
+  needs RFC-045's owned closures first.
+- **A store through a reference the checker cannot trace** (a call result, a field holding a
+  reference) accepts what the caller lent, so a function that stashes a `fn` parameter in long-lived
+  storage is unchecked. A kind for closures of unknown lifetime would check it.
+- **`?` returning a frame-bound error payload** is not checked against E2166.
+
+**Related tests:** `closures/frame_bound_*.f`
+
+---
+
 ### RFC-035 Contracts: What the First Cut Leaves Out
 
 **Status:** Open
@@ -2628,15 +2647,6 @@ The iterator adapters have no `flat_map`. Its adapter must store the inner itera
 **Affected:** `#foreign fn` bodies and calls through `#foreign fn` values whose parameters or return are structs passed by value
 
 C passes such a struct by value, while a FLang body reads every aggregate parameter through its address and returns one through a result buffer. Lowering refuses the body (`body refused (an aggregate by value in a C-convention function)`) and the call (`an aggregate by value through a #foreign fn`) rather than emit a mismatched signature. Scalars, references and `#foreign fn` values cross. Body-less `#foreign` declarations are unaffected: their direct calls already pass `#foreign struct` arguments by value.
-
----
-
-### A `fn` Value That Outlives Its Closure Dangles
-
-**Status:** Open (found 2026-10-19)
-**Affected:** `fn(...)` values made from capturing closures and kept past the frame that made the closure: `std.iter` adapters, struct fields, returned values
-
-A `fn` value borrows the closure it came from (RFC-037), and the closure holds references to the creator's bindings (RFC-033). Nothing checks that the value dies first: `fn evens(xs: &List(i32), k: i32) FilterIter(...) { return xs.iter().filter { it % k == 0 } }` returns an adapter whose `env` points into the returned-from frame, as a returned `&local` does (spec 3.6). Adapters release only their inner iterator; the closure's captures are released by their owners in the creating frame.
 
 ---
 

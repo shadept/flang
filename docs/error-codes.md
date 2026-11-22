@@ -3039,6 +3039,8 @@ Report the issue with sample code that reproduces the error.
 | **E2163** | Type Checking     | `#it` on a parameter no arrow-less lambda fills |
 | **E2164** | Name Resolution   | `pub` on a type no `pub` owner allows           |
 | **E2165** | Type Checking     | Type arguments a type does not declare          |
+| **E2166** | Semantic Analysis | Frame-bound value returned from its frame       |
+| **E2167** | Semantic Analysis | Frame-bound value stored past what it borrows   |
 
 ### E2115: Unsupported Pattern Form
 
@@ -4335,6 +4337,61 @@ fn f(p: Pairs(i32)) {}      // error[E2165]
 #### Solution
 
 Drop the arguments, or give as many as the type declares.
+
+---
+
+### E2166: A Frame-Bound Value Returned From the Frame It Borrows
+
+**Category**: Semantic Analysis
+**Severity**: Error
+
+#### Description
+
+A capturing closure borrows the bindings it captures, and so does any value holding one: a `fn`
+value, a lazy iterator chain, a struct with such a field (spec 7.3, RFC-048). Returning one while it
+borrows a binding of the function, a parameter's own slot included, would leave it pointing into
+the frame the return ends. A value the caller lent goes back to it freely.
+
+#### Example
+
+```flang
+fn multiples(xs: &List(i32), k: i32) FilterIter(SliceIterator(i32)) {
+    return xs.iter().filter { it % k == 0 }    // error[E2166]: the closure borrows `k`
+}
+```
+
+#### Solution
+
+Return what the chain produces (`.to_list()`), or let the caller build the chain where it uses it.
+
+---
+
+### E2167: A Frame-Bound Value Stored Where It Outlives What It Borrows
+
+**Category**: Semantic Analysis
+**Severity**: Error
+
+#### Description
+
+A frame-bound value (E2166) is stored only where it dies no later than the bindings it borrows:
+not into a binding or container of an enclosing block, not through a reference into one, and, in a
+lambda, not into a binding the lambda captures. A closure written in a loop body that borrows the
+loop's bindings stays in that iteration.
+
+#### Example
+
+```flang
+let fs: List(fn() i32) = list(4)
+for i in 0..3 {
+    const v = i * 10
+    fs.push({ => v })            // error[E2167]: `v` ends with the iteration, `fs` outlives it
+}
+```
+
+#### Solution
+
+Collect the results instead of the closures, keep the container inside the block, or capture only
+bindings that outlive the container.
 
 ---
 
