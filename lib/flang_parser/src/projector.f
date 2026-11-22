@@ -576,16 +576,8 @@ fn project_function_param(self: &Projector, cst: CstNode) FunctionParam {
             }
         }
     }
-    return .{
-        span = self.span_from(cst),
-        name = name,
-        type_expr = self.boxed(type_expr),
-        default_value = self.boxed_opt(default_value),
-        is_variadic = is_variadic,
-        is_move = is_move,
-        is_slot = is_slot,
-        it_name = it_name,
-    }
+    return .{ span = self.span_from(cst), name = name, type_expr = self.boxed(type_expr), default_value = self.boxed_opt(default_value), is_variadic = is_variadic, is_move = is_move
+        or is_owned_fn_type(&type_expr), is_slot = is_slot, it_name = it_name }
 }
 
 // The identifier inside a directive's parentheses: `on` of `#it(on)`. The parser has already
@@ -2989,16 +2981,8 @@ fn project_lambda_expr(self: &Projector, cst: CstNode) LambdaExpr {
                 // Inside the param list - a type-node attaches to the pending identifier.
                 if is_type_kind(child.kind) and pending_active {
                     const t = self.project_type_expr(child)
-                    params.push(FunctionParam {
-                        span = pending_span,
-                        name = pending_name,
-                        type_expr = self.boxed(t),
-                        default_value = null,
-                        is_variadic = false,
-                        is_move = pending_move,
-                        is_slot = false,
-                        it_name = null,
-                    })
+                    params.push(FunctionParam { span = pending_span, name = pending_name, type_expr = self.boxed(t), default_value = null, is_variadic = false, is_move = pending_move
+                        or is_owned_fn_type(&t), is_slot = false, it_name = null })
                     pending_active = false
                     pending_move = false
                 }
@@ -3056,16 +3040,8 @@ fn project_brace_lambda(self: &Projector, cst: CstNode, trailing: bool) LambdaEx
                 }
                 if is_type_kind(child.kind) and pending_active {
                     const t = self.project_type_expr(child)
-                    params.push(FunctionParam {
-                        span = pending_span,
-                        name = pending_name,
-                        type_expr = self.boxed(t),
-                        default_value = null,
-                        is_variadic = false,
-                        is_move = pending_move,
-                        is_slot = false,
-                        it_name = null,
-                    })
+                    params.push(FunctionParam { span = pending_span, name = pending_name, type_expr = self.boxed(t), default_value = null, is_variadic = false, is_move = pending_move
+                        or is_owned_fn_type(&t), is_slot = false, it_name = null })
                     pending_active = false
                     pending_move = false
                 }
@@ -3473,9 +3449,15 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
     let pending_name: String = ""
     let pending_move = false
     let foreign = false
+    let owned = false
     for i in 0..cst.child_count() {
         cst.child(i) match {
             TokenChild(tok) => {
+                if !in_params and !saw_close and tok.kind == TokenKind.Identifier
+                    and tok.text == "owned" {
+                    owned = true
+                    continue
+                }
                 if tok.kind == TokenKind.OpenParenthesis {
                     if !in_params {
                         in_params = true
@@ -3510,9 +3492,10 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
                     continue
                 }
                 if in_params {
-                    params.push(self.project_type_expr(child))
+                    const pt = self.project_type_expr(child)
+                    param_moves.push(pending_move or is_owned_fn_type(&pt))
+                    params.push(pt)
                     param_names.push(pending_name)
-                    param_moves.push(pending_move)
                     pending_name = ""
                     pending_move = false
                 } else if saw_close and return_type.is_none() {
@@ -3533,6 +3516,15 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
         param_moves = self.arena.freeze(param_moves),
         return_type = ret_ref,
         foreign = foreign,
+        owned = owned,
+    }
+}
+
+// In parameter position `owned` implies `move`: the parameter takes the closure over (RFC-045).
+fn is_owned_fn_type(t: &TypeExpr) bool {
+    return t.* match {
+        Function(f) => f.owned
+        _ => false
     }
 }
 

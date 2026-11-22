@@ -212,6 +212,9 @@ pub fn format_with_names(
             if f.conv == FnConv.ConvC {
                 sb.append("#foreign ")
             }
+            if f.owned {
+                sb.append("owned ")
+            }
             sb.append("fn(")
             for i in 0..f.params.len {
                 if i > 0 {

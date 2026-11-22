@@ -359,8 +359,15 @@ pub fn mk_array(self: &Engine, elem: Ty, length: usize) Ty {
     return self.interner.array_of(elem, length)
 }
 
-pub fn mk_func(self: &Engine, params: move List(Ty), ret: Ty, moves: usize, conv: FnConv) Ty {
-    const t = self.interner.func_of(&params, moves, ret, conv)
+pub fn mk_func(
+    self: &Engine,
+    params: move List(Ty),
+    ret: Ty,
+    moves: usize,
+    conv: FnConv,
+    owned: bool = false,
+) Ty {
+    const t = self.interner.func_of(&params, moves, ret, conv, owned)
     params.deinit()
     return t
 }
@@ -491,7 +498,7 @@ fn zonk_span(self: &Engine, span: ChildSpan) List(Ty) {
 fn zonk_func(self: &Engine, f: &NFuncNode) Ty {
     let ps = zonk_span(self, f.params)
     defer ps.deinit()
-    return self.interner.func_of(&ps, f.moves, self.zonk(f.ret), f.conv)
+    return self.interner.func_of(&ps, f.moves, self.zonk(f.ret), f.conv, f.owned)
 }
 
 fn zonk_tuple(self: &Engine, span: ChildSpan) Ty {
@@ -832,6 +839,10 @@ fn try_coercion(self: &Engine, raw_from: Ty, raw_to: Ty) Coercion? {
             if r11.is_some() {
                 return r11
             }
+            let r13 = try_owned_to_fn(self, from, to)
+            if r13.is_some() {
+                return r13
+            }
             let r12 = try_fn_subsume(self, from, to, reg)
             if r12.is_some() {
                 return r12
@@ -864,16 +875,42 @@ fn try_closure_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
         Some(s) => s
         None => return null
     }
-    if sig.params.len != want.params.len {
+    if sig.params.len != want.params.len or sig.owned != want.owned {
         return null
     }
     let ps: List(Ty) = list(sig.params.len)
     ps.push_all(sig.params.as_slice())
-    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang)
+    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang, sig.owned)
     return Some(Coercion {
         result_ty = to,
         cost = 1u32,
         side = Some(Constraint { a = have, b = to }),
+    })
+}
+
+// An owned closure lends itself where a plain function value is expected: the same code runs, and
+// the owner keeps the duty to release it (RFC-045).
+fn try_owned_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
+    const have = self.interner.node(from) match {
+        NFunc(f) => f
+        _ => return null
+    }
+    const want = self.interner.node(to) match {
+        NFunc(f) => f
+        _ => return null
+    }
+    if !have.owned or want.owned or want.conv != FnConv.ConvFlang {
+        return null
+    }
+    let ps: List(Ty) = list(have.params.len)
+    for i in 0..have.params.len {
+        ps.push(self.interner.child_at(have.params, i))
+    }
+    const lent = self.mk_func(ps, have.ret, have.moves, FnConv.ConvFlang)
+    return Some(Coercion {
+        result_ty = to,
+        cost = 1u32,
+        side = Some(Constraint { a = lent, b = to }),
     })
 }
 
@@ -888,7 +925,8 @@ fn try_fn_subsume(self: &Engine, from: Ty, to: Ty, reg: &NominalRegistry) Coerci
         NFunc(f) => f
         _ => return null
     }
-    const same_shape = have.conv == want.conv and have.params.len == want.params.len
+    const same_shape = have.conv == want.conv and have.owned == want.owned
+        and have.params.len == want.params.len
     const only_relaxes = (have.moves & want.moves) == have.moves
     if !same_shape or have.moves == want.moves or !only_relaxes {
         return null
@@ -904,7 +942,7 @@ fn try_fn_subsume(self: &Engine, from: Ty, to: Ty, reg: &NominalRegistry) Coerci
     for i in 0..have.params.len {
         ps.push(self.interner.child_at(have.params, i))
     }
-    const relaxed_ty = self.mk_func(ps, have.ret, want.moves, have.conv)
+    const relaxed_ty = self.mk_func(ps, have.ret, want.moves, have.conv, have.owned)
     return Some(Coercion {
         result_ty = to,
         cost = 1u32,
@@ -1227,7 +1265,7 @@ fn unify_func(self: &Engine, fa: &NFuncNode, fb: &NFuncNode, a: Ty, b: Ty) Unify
             actual = fa.params.len,
         })
     }
-    if fa.moves != fb.moves or fa.conv != fb.conv {
+    if fa.moves != fb.moves or fa.conv != fb.conv or fa.owned != fb.owned {
         return UnifyOutcome.UniMismatch(Mismatch { actual = a, expected = b })
     }
     for i in 0..fa.params.len {

@@ -50,6 +50,8 @@ pub type NFuncNode = struct {
     moves: usize
     ret: Ty
     conv: FnConv
+    // An owned closure (RFC-045): calls as any function value, and owns the closure it holds.
+    owned: bool
 }
 
 // Whether parameter `i` of `f` is declared `move`.
@@ -103,6 +105,7 @@ pub type TyNode = enum {
 //   TAG_ARRAY    a = elem              b = length
 //   TAG_FUNC     a = return type       b = move bits  kids = params
 //   TAG_CFUNC    a = return type       b = move bits  kids = params
+//   TAG_OFUNC    a = return type       b = move bits  kids = params
 //   TAG_TUPLE                                        kids = elements
 //   TAG_RECORD                                       kids = (name, type) fields
 //   TAG_NOMINAL  a = NominalId                       kids = type arguments
@@ -148,6 +151,7 @@ const TAG_TUPLE: u32 = 5
 const TAG_RECORD: u32 = 6
 const TAG_NOMINAL: u32 = 7
 const TAG_CFUNC: u32 = 8
+const TAG_OFUNC: u32 = 9
 
 pub type TypeInterner = struct {
     nodes: List(TyNode)
@@ -393,10 +397,19 @@ pub fn array_of(self: &TypeInterner, elem: Ty, length: usize) Ty {
     return add(self, key, node, self.is_ground(elem))
 }
 
-pub fn func_of(self: &TypeInterner, params: &List(Ty), moves: usize, ret: Ty, conv: FnConv) Ty {
-    const tag = conv match {
-        ConvFlang => TAG_FUNC
-        ConvC => TAG_CFUNC
+pub fn func_of(
+    self: &TypeInterner,
+    params: &List(Ty),
+    moves: usize,
+    ret: Ty,
+    conv: FnConv,
+    owned: bool = false,
+) Ty {
+    const tag = if owned { TAG_OFUNC } else {
+        conv match {
+            ConvFlang => TAG_FUNC
+            ConvC => TAG_CFUNC
+        }
     }
     const key = TyKey { tag = tag, a = ret, b = moves, kids = self.intern_kids(params) }
     const hit = self.probe(key)
@@ -406,7 +419,13 @@ pub fn func_of(self: &TypeInterner, params: &List(Ty), moves: usize, ret: Ty, co
 
     const g = all_ground(self, params) and self.is_ground(ret)
     const span = push_children(self, params)
-    const node = TyNode.NFunc(.{ params = span, moves = moves, ret = ret, conv = conv })
+    const node = TyNode.NFunc(.{
+        params = span,
+        moves = moves,
+        ret = ret,
+        conv = conv,
+        owned = owned,
+    })
     return add(self, key, node, g)
 }
 
@@ -490,7 +509,7 @@ fn substitute_span(self: &TypeInterner, span: ChildSpan, subst: &Dict(VarId, Ty)
 fn substitute_func(self: &TypeInterner, f: &NFuncNode, subst: &Dict(VarId, Ty)) Ty {
     let ps = substitute_span(self, f.params, subst)
     defer ps.deinit()
-    return self.func_of(&ps, f.moves, self.substitute(f.ret, subst), f.conv)
+    return self.func_of(&ps, f.moves, self.substitute(f.ret, subst), f.conv, f.owned)
 }
 
 fn substitute_tuple(self: &TypeInterner, span: ChildSpan, subst: &Dict(VarId, Ty)) Ty {
@@ -567,6 +586,9 @@ pub fn format(self: &TypeInterner, id: Ty, sb: &StringBuilder) {
         NFunc(f) => {
             if f.conv == FnConv.ConvC {
                 sb.append("#foreign ")
+            }
+            if f.owned {
+                sb.append("owned ")
             }
             sb.append("fn(")
             const ps = self.child_ids(f.params)

@@ -763,6 +763,13 @@ fn can_start_type(self: &Parser, k: TokenKind) bool {
     }
 }
 
+// `owned fn` at the cursor: an owned closure's type (RFC-045). `owned` is contextual, as it is
+// before a field.
+fn at_owned_fn_type(self: &Parser) bool {
+    return self.current_kind() == TokenKind.Identifier and self.current().text == "owned"
+        and self.peek_kind(1) == TokenKind.Fn
+}
+
 // `#foreign fn` at the cursor: a C function type (RFC-037). A `#foreign fn` opening a line is the
 // next declaration.
 fn at_foreign_fn_type(self: &Parser) bool {
@@ -2460,6 +2467,13 @@ fn parse_prefix_type(self: &Parser) CstNodeId {
 }
 
 fn parse_primary_type(self: &Parser) CstNodeId {
+    if self.at_owned_fn_type() {
+        let b = self.open(NodeKind.FunctionType)
+        self.eat_into(&b)
+        self.eat_into(&b)
+        self.parse_fn_type_tail_into(&b)
+        return self.finish(b)
+    }
     return self.current_kind() match {
         Identifier => self.parse_named_type()
         // Generic type-parameter binder `$T` - single Dollar + identifier.

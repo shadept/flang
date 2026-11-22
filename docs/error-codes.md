@@ -3041,6 +3041,7 @@ Report the issue with sample code that reproduces the error.
 | **E2165** | Type Checking     | Type arguments a type does not declare          |
 | **E2166** | Semantic Analysis | Frame-bound value returned from its frame       |
 | **E2167** | Semantic Analysis | Frame-bound value stored past what it borrows   |
+| **E2168** | Type Checking     | `owned` on a bound or with `#foreign`           |
 
 ### E2115: Unsupported Pattern Form
 
@@ -4392,6 +4393,29 @@ for i in 0..3 {
 
 Collect the results instead of the closures, keep the container inside the block, or capture only
 bindings that outlive the container.
+
+---
+
+### E2168: `owned` Where It Has No Meaning
+
+**Category**: Type Checking
+**Severity**: Error
+
+#### Description
+
+`owned fn(...)` is the type of an owned closure (RFC-045). It describes a parameter, field or
+binding, not a bound: a generic `$F` already holds the closure itself and may move it. It does not
+combine with `#foreign`, which is one C code pointer with no frame to keep.
+
+#### Example
+
+```flang
+fn run(f: $F) where F: owned fn() {}    // error[E2168]
+```
+
+#### Solution
+
+Take the parameter as `owned fn(...)`, or bound it by a plain `fn(...)`.
 
 ---
 

@@ -105,6 +105,8 @@ pub type LambdaInfo = struct {
     conv: FnConv
     // The name `#it(name)` gives an arrow-less lambda's parameter in place of `it` (RFC-045).
     it_name: String?
+    // Written where an `owned fn` was expected: it keeps its frame until released (RFC-045).
+    owned: bool
 }
 
 pub fn deinit(self: move LambdaInfo) {
@@ -123,11 +125,37 @@ pub type ClosureSig = struct {
     ret: Ty
     symbol: OwnedString
     lambda_node: NodeId
+    // Built where an `owned fn` was expected (RFC-045): converts only to `owned fn`.
+    owned: bool
+    // An owned closure's frame: which field of its struct holds each binding, inner closure object
+    // and top-scope defer flag, by declaration node. Empty otherwise.
+    frame: List(FrameSlot)
 }
+
+// One binding of an owned closure's frame and the field of the closure struct that stores it.
+pub type FrameSlot = struct {
+    node: NodeId
+    field: u32
+}
+
+// An owned closure struct's first field is its release entry and its second, after the captures,
+// the context its body ran under.
+pub const FRAME_RELEASE_FIELD: u32 = 0
 
 pub fn deinit(self: move ClosureSig) {
     self.params.deinit()
     self.symbol.deinit()
+    self.frame.deinit()
+}
+
+// The field holding the binding or construct declared at `node` in an owned closure's frame.
+pub fn frame_field(self: &ClosureSig, node: NodeId) u32? {
+    for &s in self.frame {
+        if s.node == node {
+            return Some(s.field)
+        }
+    }
+    return null
 }
 
 pub type InferenceResults = struct {
@@ -606,6 +634,7 @@ pub fn copy_lambda(info: &LambdaInfo) LambdaInfo {
         symbol = from_view(info.symbol.view()),
         conv = info.conv,
         it_name = info.it_name,
+        owned = info.owned,
     }
 }
 
@@ -620,7 +649,15 @@ pub fn copy_sig(sig: &ClosureSig) ClosureSig {
         ret = sig.ret,
         symbol = from_view(sig.symbol.view()),
         lambda_node = sig.lambda_node,
+        owned = sig.owned,
+        frame = copy_frame(&sig.frame),
     }
+}
+
+pub fn copy_frame(frame: &List(FrameSlot)) List(FrameSlot) {
+    let out: List(FrameSlot) = list(frame.len)
+    out.push_all(frame.as_slice())
+    return out
 }
 
 // A deep copy of a finished result set: every table an entry-by-entry copy, lambda records

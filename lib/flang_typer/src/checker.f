@@ -2028,7 +2028,17 @@ fn resolve_function(self: &Checker, f: &FunctionType) Ty {
         None => TY_VOID
     }
     const conv = if f.foreign { FnConv.ConvC } else { FnConv.ConvFlang }
-    return self.engine.mk_func(params, ret, moves, conv)
+    if f.owned and f.foreign {
+        push_diag_e(
+            self,
+            f.span,
+            E_OWNED_MISPLACED,
+            from_view(
+                "`owned` and `#foreign` do not combine: an owned closure carries its frame, a `#foreign fn` is one C code pointer",
+            ),
+        )
+    }
+    return self.engine.mk_func(params, ret, moves, conv, f.owned and !f.foreign)
 }
 
 // Parameter `i`'s bit in a function type's `move` mask: zero unless it is declared `move`. A `move`
@@ -4244,7 +4254,7 @@ fn check_test_body(self: &Checker, td: &TestDecl) {
 
     const _body_ty = check_block(self, td.body)
     own_check_body(self, td.body, null, false, false)
-    fb_check_body(self, td.body, null, false)
+    fb_check_body(self, td.body, null, null)
 
     let _r = self.fn_stack.pop()
     self.engine.exit_level()
@@ -4323,7 +4333,7 @@ fn check_function_body(self: &Checker, fd: &FunctionDecl) {
     if !self.skip_ownership {
         own_check_body(self, body, Some(fd.params), !ret_is_void
             and !ret_is_never, is_intrinsic_directive(fd.directives))
-        fb_check_body(self, body, Some(fd.params), !ret_is_void and !ret_is_never)
+        fb_check_body(self, body, Some(fd.params), Some(ret))
     }
 
     let _r = self.fn_stack.pop()
@@ -5086,6 +5096,20 @@ fn lower_bound(
             from_view("contract nests too deeply - is it defined through itself?"),
         )
         return
+    }
+    const owned_bound = te.* match {
+        Function(f) => f.owned
+        _ => false
+    }
+    if owned_bound {
+        push_diag_e(
+            self,
+            span,
+            E_OWNED_MISPLACED,
+            from_view(
+                "`owned` is not a bound: a generic `$F` holds the closure itself and may move it - take `owned fn(...)` as the parameter's type",
+            ),
+        )
     }
     te.* match {
         Named(n) => lower_named_bound(self, subject, &n, param, label, span, out, members, depth)
@@ -9986,6 +10010,7 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     let lid = self.next_lambda
     self.next_lambda = lid + 1u32
     const conv = if expected.is_some() { expected.unwrap().conv } else { FnConv.ConvFlang }
+    const owned = expected.is_some() and expected.unwrap().owned
     if conv == FnConv.ConvC and frame.captures.len > 0 {
         push_diag_e(
             self,
@@ -9995,7 +10020,8 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
         )
     }
 
-    if frame.captures.len == 0 {
+    // An owned closure keeps its frame in its closure object, so it has one even with no capture.
+    if frame.captures.len == 0 and !owned {
         // Bare function pointer: the body lowers as a module-level function under `symbol`; the
         // literal is its address.
         let fn_params: List(Ty) = list(params.len)
@@ -10012,6 +10038,7 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
                 symbol = $"__flang_lambda_{lid}",
                 conv = conv,
                 it_name = it_name,
+                owned = false,
             },
         )
         return self.engine.mk_func(fn_params, ret, moves, conv)
@@ -10022,6 +10049,11 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     // function type its signature fits (RFC-037).
     let module_name = self.current_module.unwrap_or("__synthetic")
     let fields: List(Field) = list(frame.captures.len)
+    let slots: List(FrameSlot) = list(0)
+    if owned {
+        const release = self.engine.mk_func(list(0), TY_VOID, 0usize, FnConv.ConvFlang)
+        fields.push(synth_field("__release", release))
+    }
     for i in 0..frame.captures.len {
         fields.push(Field {
             name = frame.captures[i].name,
@@ -10029,6 +10061,10 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
             decl_span = none_span(),
             owned = false,
         })
+    }
+    if owned {
+        fields.push(synth_field("__ctx", self.engine.mk_ref(prim_of(PrimitiveKind.U8))))
+        collect_frame(self, lam, &params, &fields, &slots)
     }
     let sd = StructDef {
         fqn = "",
@@ -10062,6 +10098,8 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
             ret = ret,
             symbol = from_view(sym.view()),
             lambda_node = node,
+            owned = owned,
+            frame = move slots,
         },
     )
     self.results.record_lambda(
@@ -10076,6 +10114,7 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
             symbol = move sym,
             conv = FnConv.ConvFlang,
             it_name = it_name,
+            owned = owned,
         },
     )
     if conv == FnConv.ConvC {
@@ -10083,6 +10122,252 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     }
     let no_args: List(Ty) = list(0)
     return mk_nominal(self, nid, no_args)
+}
+
+fn synth_field(name: String, ty: Ty) Field {
+    return Field { name = name, ty = ty, decl_span = none_span(), owned = false }
+}
+
+// An owned closure's frame (RFC-045): every binding of its body, the closure object of every lambda
+// written in it, and a flag per top-scope defer, each a field after the context. Lowering keeps
+// them there instead of on the call's stack, so they live until the closure is released.
+fn collect_frame(
+    self: &Checker,
+    lam: &LambdaExpr,
+    params: &List(Ty),
+    fields: &List(Field),
+    slots: &List(FrameSlot),
+) {
+    const ps = lam.params_at(params.len)
+    for i in 0..ps.len {
+        frame_slot(fields, slots, self.node_of(ps[i].span), ps[i].name, params[i])
+    }
+    let w = FrameWalk { checker = self, fields = fields, slots = slots }
+    for &st in lam.body.stmts {
+        st.* match {
+            Defer(d) => frame_slot(
+                fields,
+                slots,
+                self.node_of(d.span),
+                "__defer",
+                prim_of(PrimitiveKind.Bool),
+            )
+            _ => {}
+        }
+    }
+    frame_block(&w, lam.body)
+}
+
+type FrameWalk = struct {
+    checker: &Checker
+    fields: &List(Field)
+    slots: &List(FrameSlot)
+}
+
+fn frame_slot(fields: &List(Field), slots: &List(FrameSlot), node: NodeId, name: String, ty: Ty) {
+    slots.push(FrameSlot { node = node, field = fields.len as u32 })
+    fields.push(synth_field(name, ty))
+}
+
+fn frame_binding(w: &FrameWalk, span: SourceSpan, name: String) {
+    const node = w.checker.node_of(span)
+    w.checker.results.get_type(node) match {
+        Some(t) => frame_slot(w.fields, w.slots, node, name, t)
+        None => {}
+    }
+}
+
+fn frame_block(w: &FrameWalk, blk: &BlockExpr) {
+    for &st in blk.stmts {
+        frame_stmt(w, st)
+    }
+    blk.trailing match {
+        Some(t) => frame_expr(w, t)
+        None => {}
+    }
+}
+
+fn frame_stmt(w: &FrameWalk, st: &Stmt) {
+    st.* match {
+        Let(ls) => {
+            ls.init match {
+                Some(e) => frame_expr(w, e)
+                None => {}
+            }
+            const node = w.checker.node_of(ls.name_span)
+            w.checker.results.get_type(w.checker.node_of(ls.span)) match {
+                Some(t) => frame_slot(w.fields, w.slots, node, ls.name, t)
+                None => {}
+            }
+        }
+        Expression(es) => frame_expr(w, es.expr)
+        Return(rs) => rs.value match {
+            Some(e) => frame_expr(w, e)
+            None => {}
+        }
+        Defer(ds) => frame_expr(w, ds.expr)
+        For(fs) => {
+            frame_expr(w, fs.iterable)
+            frame_binding(w, fs.var_span, fs.var_name)
+            frame_block(w, fs.body)
+        }
+        While(ws) => {
+            frame_expr(w, ws.condition)
+            frame_block(w, ws.body)
+        }
+        Loop(ls) => frame_block(w, ls.body)
+        IfDirective(ifd) => {
+            for &s in ifd.then_stmts {
+                frame_stmt(w, s)
+            }
+            for &s in ifd.else_stmts {
+                frame_stmt(w, s)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn frame_exprs(w: &FrameWalk, es: Expr[]) {
+    for &e in es {
+        frame_expr(w, e)
+    }
+}
+
+// A lambda's own body is its own frame; only its closure object is this frame's.
+fn frame_expr(w: &FrameWalk, e: &Expr) {
+    const sugar = w.checker.results.desugars.get(w.checker.node_of(expr_span(e)))
+    if sugar.is_some() {
+        frame_block(w, sugar.unwrap())
+        return
+    }
+    e.* match {
+        Lambda(lam) => {
+            const node = w.checker.node_of(lam.span)
+            const info = w.checker.results.lambdas.get_ref(node)
+            if info.is_none() or info.unwrap().closure_id.is_none() {
+                return
+            }
+            const cty = mk_nominal(w.checker, info.unwrap().closure_id.unwrap(), list(0))
+            frame_slot(w.fields, w.slots, node, "__closure", cty)
+        }
+        Move(m) => frame_expr(w, m.operand)
+        MemberAccess(ma) => frame_expr(w, ma.receiver)
+        NullPropagation(np) => frame_expr(w, np.receiver)
+        Index(ix) => {
+            frame_expr(w, ix.receiver)
+            frame_expr(w, ix.index)
+        }
+        Dereference(d) => frame_expr(w, d.operand)
+        AddressOf(a) => frame_expr(w, a.operand)
+        Cast(c) => frame_expr(w, c.operand)
+        Unary(u) => frame_expr(w, u.operand)
+        Binary(b) => {
+            frame_expr(w, b.lhs)
+            frame_expr(w, b.rhs)
+        }
+        Coalesce(c) => {
+            frame_expr(w, c.lhs)
+            frame_expr(w, c.rhs)
+        }
+        Try(t) => frame_expr(w, t.operand)
+        Range(r) => {
+            r.start match { Some(s) => frame_expr(w, s), None => {} }
+            r.end match { Some(x) => frame_expr(w, x), None => {} }
+        }
+        Call(c) => {
+            frame_expr(w, c.callee)
+            for &a in c.args {
+                a.* match {
+                    Positional(x) => frame_expr(w, x)
+                    Named(n) => frame_expr(w, n.value)
+                }
+            }
+        }
+        StructLit(sl) => {
+            for &f in sl.fields {
+                f.value match {
+                    Some(v) => frame_expr(w, v)
+                    None => {}
+                }
+            }
+        }
+        TupleLit(tl) => frame_exprs(w, tl.elements)
+        ArrayLit(al) => al.kind match {
+            Elements(els) => frame_exprs(w, els)
+            Repeat(r) => {
+                frame_expr(w, r.value)
+                frame_expr(w, r.count)
+            }
+        }
+        Assignment(a) => {
+            frame_expr(w, a.lhs)
+            frame_expr(w, a.rhs)
+        }
+        Block(b) => frame_block(w, &b)
+        If(ife) => frame_if(w, &ife)
+        Match(m) => {
+            frame_expr(w, m.scrutinee)
+            for &arm in m.arms {
+                frame_pattern(w, arm.pattern)
+                arm.guard match {
+                    Some(g) => frame_expr(w, g)
+                    None => {}
+                }
+                frame_expr(w, arm.body)
+            }
+        }
+        ContextBind(cb) => {
+            for &a in cb.args {
+                a.* match {
+                    Positional(x) => frame_expr(w, x)
+                    Named(n) => frame_expr(w, n.value)
+                }
+            }
+            frame_block(w, cb.body)
+        }
+        _ => {}
+    }
+}
+
+fn frame_if(w: &FrameWalk, ife: &IfExpr) {
+    frame_expr(w, ife.condition)
+    frame_block(w, ife.then_branch)
+    ife.else_branch match {
+        NoElse => {}
+        Block(b) => frame_block(w, b)
+        If(inner) => frame_if(w, inner)
+    }
+}
+
+fn frame_pattern(w: &FrameWalk, pat: &Pattern) {
+    pat.* match {
+        Variable(v) => frame_binding(w, v.span, v.name)
+        EnumVariant(ev) => {
+            for i in 0..ev.payloads.len {
+                frame_pattern(w, &ev.payloads[i])
+            }
+        }
+        Or(o) => {
+            for i in 0..o.alternatives.len {
+                frame_pattern(w, &o.alternatives[i])
+            }
+        }
+        Struct(st) => {
+            for &f in st.fields {
+                f.binding match {
+                    Some(sub) => frame_pattern(w, sub)
+                    None => frame_binding(w, f.span, f.name)
+                }
+            }
+        }
+        Tuple(t) => {
+            for i in 0..t.elements.len {
+                frame_pattern(w, &t.elements[i])
+            }
+        }
+        _ => {}
+    }
 }
 
 fn check_block(self: &Checker, blk: &BlockExpr) Ty {
@@ -14280,6 +14565,7 @@ fn zonk_lambda_info(self: &Checker, info: &LambdaInfo) LambdaInfo {
         symbol = from_view(info.symbol.view()),
         conv = info.conv,
         it_name = info.it_name,
+        owned = info.owned,
     }
 }
 
@@ -14319,6 +14605,8 @@ fn zonk_closures(self: &Checker) {
                 ret = self.engine.zonk(cs.ret),
                 symbol = from_view(cs.symbol.view()),
                 lambda_node = cs.lambda_node,
+                owned = cs.owned,
+                frame = copy_frame(&cs.frame),
             },
         )
 
@@ -17627,19 +17915,26 @@ type FbPass = struct {
     changed: bool
     nonzero: bool
     report: bool
+    // A `?` returns its operand's residual, which can borrow only when the return type can.
+    ret_tracked: bool
+    // An owned closure's body (RFC-045): its parameters and top-block bindings live in its frame
+    // until the owner releases it, as long as what the caller lent.
+    owned: bool
 }
 
 // A specialization's body is not checked: a value of a type parameter came from the caller, which
 // checked where it goes.
-fn fb_check_body(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, returns: bool) {
+fn fb_check_body(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?) {
     if self.spec_depth > 0 {
         return
     }
-    fb_run(self, body, params, returns)
+    fb_run(self, body, params, ret)
 }
 
 // Homes only grow and targets only shrink, so the rounds reach a fixpoint; the last walk reports.
-fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, returns: bool) {
+fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, owned: bool = false) {
+    const r = ret.map { self.engine.resolve(it) }
+    const returns = r.is_some() and r.unwrap() != TY_VOID and r.unwrap() != TY_NEVER
     let p = FbPass {
         bindings = dict(),
         tracked = dict(),
@@ -17648,7 +17943,10 @@ fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, returns: b
         changed = false,
         nonzero = false,
         report = false,
+        ret_tracked = false,
+        owned = owned,
     }
+    p.ret_tracked = returns and fb_tracked(self, &p, r.unwrap())
     defer p.bindings.deinit()
     defer p.tracked.deinit()
     params match {
@@ -17675,7 +17973,7 @@ fn fb_bind_params(self: &Checker, p: &FbPass, params: FunctionParam[]) {
         p.bindings.set(
             self.node_of(prm.span),
             FbBinding {
-                depth = FB_TOP,
+                depth = if p.owned { FB_PARAMS } else { FB_TOP },
                 home = FbHome { depth = FB_PARAMS, via = prm.name },
                 target = FbRoot { depth = FB_PARAMS, decl = null },
                 alias = null,
@@ -17764,8 +18062,9 @@ fn fb_let(self: &Checker, p: &FbPass, ls: &LetStmt) {
         Some(e) => fb_referent(self, p, e)
         None => FbRoot { depth = FB_TRUSTED, decl = null }
     }
-    fb_declare(p, decl, p.depth, h, target, null)
-    fb_check_store(self, p, h, FbRoot { depth = p.depth, decl = Some(decl) }, ls.name_span)
+    const depth = if p.owned and p.depth == FB_TOP { FB_PARAMS } else { p.depth }
+    fb_declare(p, decl, depth, h, target, null)
+    fb_check_store(self, p, h, FbRoot { depth = depth, decl = Some(decl) }, ls.name_span)
 }
 
 // The loop variable lives in the body's block. Through `for &x` it points into the iterable.
@@ -17916,7 +18215,13 @@ fn fb_inner(self: &Checker, p: &FbPass, e: &Expr) FbHome {
         Unary(u) => fb_expr(self, p, u.operand)
         Binary(b) => fb_max(fb_expr(self, p, b.lhs), fb_expr(self, p, b.rhs))
         Coalesce(c) => fb_max(fb_expr(self, p, c.lhs), fb_expr(self, p, c.rhs))
-        Try(t) => fb_expr(self, p, t.operand)
+        Try(t) => {
+            const h = fb_expr(self, p, t.operand)
+            if p.ret_tracked {
+                fb_check_return(self, p, h, t.span)
+            }
+            h
+        }
         Range(r) => {
             r.start match { Some(s) => { const _s = fb_expr(self, p, s) }, None => {} }
             r.end match { Some(x) => { const _x = fb_expr(self, p, x) }, None => {} }
@@ -18156,9 +18461,8 @@ fn fb_lambda(self: &Checker, p: &FbPass, lam: &LambdaExpr) FbHome {
         }
     }
     if p.round == 0 {
-        const ret = self.engine.resolve(info.unwrap().ret)
         const params = lam.params_at(info.unwrap().params.len)
-        fb_run(self, lam.body, Some(params), ret != TY_VOID and ret != TY_NEVER)
+        fb_run(self, lam.body, Some(params), Some(info.unwrap().ret), info.unwrap().owned)
     }
     return h
 }

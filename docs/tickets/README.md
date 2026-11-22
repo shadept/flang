@@ -92,7 +92,7 @@ it was replaced before it shipped.
 | [042](042-loop-labels.md) | Loop labels | language | SH-55 |
 | [043](043-memory.md) | Heap memory as an owned resource | language | SH-56 |
 | [044](044-c-bindings-from-headers.md) | C bindings from headers, `#foreign union`, opaque types | compiler | SH-57 |
-| [045](045-owned-closures-and-renamed-it.md) | Owned closures and a renamed `it` | language | SH-97 |
+| [045](045-owned-closures-and-renamed-it.md) | Owned closures and a renamed `it` | language | SH-128 |
 | [046](046-lexical-scopes-for-types.md) | Lexical scopes for type declarations | language | P-SH-9 |
 | [047](047-type-parameters-on-the-name.md) | Type parameters on the name | language | SH-112 |
 | [048](048-closure-kinds-by-lifetime.md) | Closure kinds by lifetime | language | SH-98 |

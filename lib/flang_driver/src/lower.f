@@ -91,6 +91,12 @@ import flang_driver.symbol_table
 // M5) get a home without touching every signature again.
 type LowerCtx = struct {
     result: &TypeCheckResult
+    // The owned closure whose body is being lowered (RFC-045), null in any other body.
+    frame: OwnedFrame?
+    // Whether the match whose patterns are being bound reads a temporary: an owned frame's
+    // aggregate binding then copies the value instead of naming the temporary, which dies with the
+    // call.
+    match_on_temp: bool
     // A DIRECT reference to the result's type table. Interning during lowering (RTTI shapes, slice
     // views) mutates the table, and a mutation reached as `ctx.result.interner` crosses a reference
     // field two hops deep, which does not stick
@@ -212,10 +218,23 @@ type PendingLambda = struct {
 }
 
 // Closure emission info for `lower_function_body`: the synthesized env struct's type and the
-// capture list whose fields it binds.
+// capture list whose fields it binds. `owned` is an owned closure's record, whose frame the struct
+// holds (RFC-045).
 type LoweredClosure = struct {
     ty: Ty
     captures: &List(CaptureRec)
+    owned: &ClosureSig?
+}
+
+// An owned closure's frame while its body lowers: each binding lives in a field of the closure
+// object at `base`, and a defer written in the top scope (`defer_marks.len == top`) waits for the
+// release.
+type OwnedFrame = struct {
+    base: Operand
+    def: &StructDef
+    offsets: usize[]
+    sig: &ClosureSig
+    top: usize
 }
 
 // An interned string literal: the data-segment global holding its null-terminated bytes, and the
@@ -439,6 +458,8 @@ pub fn lower_module(ast_module: &Module, result: &TypeCheckResult) IrModule {
         blocked_note = null,
         blocked_subject = null,
         pending_lambdas = list(0),
+        frame = null,
+        match_on_temp = false,
         comptime = host_ctx(),
         consts = dict(),
         const_inits = list(0),
@@ -542,6 +563,8 @@ pub fn lower_program(
         blocked_note = null,
         blocked_subject = null,
         pending_lambdas = list(0),
+        frame = null,
+        match_on_temp = false,
         comptime = comptime_ctx,
         consts = dict(),
         const_inits = list(0),
@@ -1893,7 +1916,7 @@ fn emit_lambda_fn(m: &IrModule, ctx: &LowerCtx, pl: &PendingLambda) {
     sig_params.push_all(pl.info.params.as_slice())
     let sig = FnSig { params = move sig_params, ret = pl.info.ret }
     defer sig.deinit()
-    if pl.info.captures.len == 0 {
+    if pl.info.closure_id.is_none() {
         lower_function_body(m, ctx, &decl, pl.info.symbol.view(), &sig, pl.info.conv)
         return
     }
@@ -1901,15 +1924,127 @@ fn emit_lambda_fn(m: &IrModule, ctx: &LowerCtx, pl: &PendingLambda) {
     let no_args: List(Ty) = list(0)
     let cty = ctx.it.nominal_of(cid, &no_args)
     no_args.deinit()
-    lower_function_body(
-        m,
-        ctx,
-        &decl,
-        pl.info.symbol.view(),
-        &sig,
-        FnConv.ConvFlang,
-        Some(LoweredClosure { ty = cty, captures = &pl.info.captures }),
+    const owned = if pl.info.owned { ctx.result.closures.get_ref(cid) } else { null }
+    const lc = LoweredClosure { ty = cty, captures = &pl.info.captures, owned = owned }
+    lower_function_body(m, ctx, &decl, pl.info.symbol.view(), &sig, FnConv.ConvFlang, Some(lc))
+    if owned.is_some() {
+        emit_release_fn(m, ctx, pl, &lc)
+    }
+}
+
+// The symbol of an owned closure's release function.
+fn release_symbol(ctx: &LowerCtx, info: &LambdaInfo) String {
+    return park_sym(ctx, $"{info.symbol.view()}_release")
+}
+
+// An owned closure's release (RFC-045): the defers its body's top scope reached, last first, under
+// the context the body ran in. Each reads the frame the body left in the closure object.
+fn emit_release_fn(m: &IrModule, ctx: &LowerCtx, pl: &PendingLambda, c: &LoweredClosure) {
+    const sym = release_symbol(ctx, pl.info)
+    const target = resolve_struct(ctx, &c.ty, &ctx.result.nominals)
+    if target.is_none() {
+        m.skipped.push(sym)
+        m.skip_notes.push($"{sym}: release refused (closure layout)")
+        return
+    }
+    const st = target.unwrap()
+    let fb = function(sym, null)
+    fb.set_cc(CallConv.Flang)
+    const _caller_ctx = fb.param(IrType.Ptr)
+    const base = fb.param(IrType.Ptr)
+    let cur = fb.entry()
+    ctx.blocked = false
+    ctx.blocked_note = null
+    ctx.blocked_subject = null
+    ctx.sret = null
+    ctx.ret_ty = null
+    const ctx_field = 1 + c.captures.len
+    ctx.cur_ctx = cur.load(
+        IrType.Ptr,
+        cur.gep(base, Operand.IntConst(st.layout.offsets[ctx_field] as i64)),
     )
+    let env = new_env()
+    defer env.deinit()
+    bind_closure_captures(ctx, &cur, &env, c, base)
+    const sig = c.owned.unwrap()
+    const params = pl.lam.params_at(pl.info.params.len)
+    for &prm in params {
+        bind_frame_name(ctx, &cur, &env, &st, sig, base, prm.span, prm.name)
+    }
+    for &stmt in pl.lam.body.stmts {
+        stmt.* match {
+            Let(ls) => bind_frame_name(ctx, &cur, &env, &st, sig, base, ls.name_span, ls.name)
+            _ => {}
+        }
+    }
+    let k = pl.lam.body.stmts.len
+    while k > 0 {
+        k = k - 1
+        pl.lam.body.stmts[k] match {
+            Defer(d) => release_defer(ctx, &cur, &env, &st, sig, base, &d)
+            _ => {}
+        }
+    }
+    cur.ret_void()
+    if ctx.blocked {
+        m.skipped.push(sym)
+        m.skip_notes.push($"{sym}: release refused")
+        fb.deinit()
+        return
+    }
+    m.add_function(fb.finish())
+}
+
+fn bind_frame_name(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    st: &StructTarget,
+    sig: &ClosureSig,
+    base: Operand,
+    span: SourceSpan,
+    name: String,
+) {
+    const i = sig.frame_field(node_id_of(span))
+    if i.is_none() {
+        return
+    }
+    const ty = st.def.fields[i.unwrap()].ty
+    const addr = bb.gep(base, Operand.IntConst(st.layout.offsets[i.unwrap()] as i64))
+    if is_by_ref(ctx, &ty) {
+        env.bind_aggregate(name, addr, ty)
+    } else {
+        env.bind_slot(name, addr, ir_of(ctx, ty), ty)
+    }
+}
+
+fn release_defer(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    st: &StructTarget,
+    sig: &ClosureSig,
+    base: Operand,
+    d: &DeferStmt,
+) {
+    const i = sig.frame_field(node_id_of(d.span))
+    if i.is_none() {
+        let _u = unlowerable_why(ctx, "a defer outside the owned closure's frame")
+        return
+    }
+    const fty = st.def.fields[i.unwrap()].ty
+    const flag = bb.load(
+        ir_of(ctx, fty),
+        bb.gep(base, Operand.IntConst(st.layout.offsets[i.unwrap()] as i64)),
+    )
+    const fb = bb.fb
+    let run = fb.block(fb.fresh_label("release_run"))
+    let next = fb.block(fb.fresh_label("release_next"))
+    bb.br_if(flag, run.label(), next.label())
+    bb.move_to(&run)
+    let _v = lower_expr(ctx, bb, env, d.expr)
+    bb.br(next.label())
+    bb.move_to(&next)
 }
 
 fn bind_closure_captures(
@@ -1925,9 +2060,10 @@ fn bind_closure_captures(
         return
     }
     let st = target.unwrap()
+    const first = if c.owned.is_some() { 1 } else { 0 }
     for i in 0..c.captures.len {
         let cap = &c.captures[i]
-        let field = bb.gep(self_val, Operand.IntConst(st.layout.offsets[i] as i64))
+        let field = bb.gep(self_val, Operand.IntConst(st.layout.offsets[first + i] as i64))
         let addr = bb.load(IrType.Ptr, field)
         if is_by_ref(ctx, &cap.ty) {
             env.bind_aggregate(cap.name, addr, cap.ty)
@@ -2018,8 +2154,28 @@ fn lower_function_body(
     // write, and with it the caller's binding is dead after the call.
     const shadow = shadowed_params(decl, ctx.result, ctx.overlay)
     defer shadow.deinit()
+    ctx.frame = null
+    closure match {
+        Some(c) => if c.owned.is_some() {
+            enter_frame(ctx, &c, self_op.unwrap())
+        }
+        None => {}
+    }
     for i in 0..decl.params.len {
         let pty = &sig.params[i]
+        const in_frame = frame_slot_at(ctx, &cur, decl.params[i].span)
+        if in_frame.is_some() {
+            bind_in_slot(
+                ctx,
+                &cur,
+                &env,
+                decl.params[i].name,
+                param_ops[i],
+                pty.*,
+                in_frame.unwrap(),
+            )
+            continue
+        }
         if is_by_ref(ctx, pty) {
             const copyable = is_copyable_ty(tyit(ctx), &ctx.result.nominals, pty.*)
             if !shadow[i] or !copyable {
@@ -2044,11 +2200,15 @@ fn lower_function_body(
         bind_closure_captures(ctx, &cur, &env, &c, self_op.unwrap())
     }
     let body = decl.body.unwrap()
+    if ctx.frame.is_some() {
+        open_frame(ctx, &cur, body, closure.unwrap().captures.len)
+    }
     let implicit_ret: Ty? = null
     if returns_value {
         implicit_ret = Some(sig.ret)
     }
     let r = lower_block(ctx, &cur, &env, body, implicit_ret, implicit_ret)
+    ctx.frame = null
     if !r.terminated {
         if ctx.sret.is_some() {
             // The trailing expression is the return value; copy it into the caller's buffer. No
@@ -2096,6 +2256,105 @@ fn lower_function_body(
         return
     }
     m.add_function(fb.finish())
+}
+
+// Starts lowering an owned closure's body against the frame its closure object holds.
+fn enter_frame(ctx: &LowerCtx, c: &LoweredClosure, base: Operand) {
+    const target = resolve_struct(ctx, &c.ty, &ctx.result.nominals)
+    if target.is_none() {
+        let _u = unlowerable_why(ctx, "owned closure layout")
+        return
+    }
+    const st = target.unwrap()
+    ctx.frame = Some(OwnedFrame {
+        base = base,
+        def = st.def,
+        offsets = st.layout.offsets,
+        sig = c.owned.unwrap(),
+        top = ctx.defer_marks.len + 1,
+    })
+}
+
+// A call starts a fresh frame: it records the context its defers run under and clears every flag of
+// a top-scope defer, so only the defers this call reaches run at the release.
+fn open_frame(ctx: &LowerCtx, bb: &BlockBuilder, body: &BlockExpr, captures: usize) {
+    const f = ctx.frame.unwrap()
+    bb.store(
+        IrType.Ptr,
+        ctx.cur_ctx,
+        bb.gep(f.base, Operand.IntConst(f.offsets[1 + captures] as i64)),
+    )
+    for &stmt in body.stmts {
+        stmt.* match {
+            Defer(d) => frame_flag(ctx, bb, d.span, 0)
+            _ => {}
+        }
+    }
+}
+
+fn frame_flag(ctx: &LowerCtx, bb: &BlockBuilder, span: SourceSpan, v: i64) {
+    const f = ctx.frame.unwrap()
+    const i = f.sig.frame_field(node_id_of(span))
+    if i.is_none() {
+        let _u = unlowerable_why(ctx, "a defer outside the owned closure's frame")
+        return
+    }
+    const ir = ir_of(ctx, f.def.fields[i.unwrap()].ty)
+    bb.store(
+        ir,
+        Operand.IntConst(v),
+        bb.gep(f.base, Operand.IntConst(f.offsets[i.unwrap()] as i64)),
+    )
+}
+
+// A defer in an owned closure's top scope runs at the release, not when the body returns: the call
+// only marks it reached.
+fn defer_to_release(ctx: &LowerCtx, bb: &BlockBuilder, d: &DeferStmt) bool {
+    const f = ctx.frame match {
+        Some(x) => x
+        None => return false
+    }
+    if ctx.defer_marks.len != f.top {
+        return false
+    }
+    frame_flag(ctx, bb, d.span, 1)
+    return true
+}
+
+// The field of the owned frame holding what is declared at `span`; null outside an owned body.
+// Inside one, a binding the frame lacks refuses the function: a stack slot would dangle once the
+// call returns.
+fn frame_slot_at(ctx: &LowerCtx, bb: &BlockBuilder, span: SourceSpan) Operand? {
+    const f = ctx.frame match {
+        Some(x) => x
+        None => return null
+    }
+    const i = f.sig.frame_field(node_id_of(span))
+    if i.is_none() {
+        let _u = unlowerable_why(ctx, "a binding outside the owned closure's frame")
+        return null
+    }
+    return Some(bb.gep(f.base, Operand.IntConst(f.offsets[i.unwrap()] as i64)))
+}
+
+// Stores `v` into `slot` and names it there: an aggregate's `v` is an address, copied in.
+fn bind_in_slot(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    name: String,
+    v: Operand,
+    ty: Ty,
+    slot: Operand,
+) {
+    if is_by_ref(ctx, &ty) {
+        bb.memcpy(slot, v, Operand.IntConst(lay_of(ctx, ty).size as i64))
+        env.bind_aggregate(name, slot, ty)
+        return
+    }
+    const ir = ir_of(ctx, ty)
+    bb.store(ir, v, slot)
+    env.bind_slot(name, slot, ir, ty)
 }
 
 // Whether a parameter or the return crosses by address, which a C caller does not do.
@@ -2274,7 +2533,9 @@ fn lower_stmt(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, stmt: &Stmt) bool {
         // `defer expr` - registered on the schedule; it fires at the enclosing scope's exit and at
         // every escaping jump that passes through it (`return`, `break`, `continue`, `?`). The
         // schedule holds the arena's `&Expr` directly, so registering a defer copies nothing.
-        Defer(d) => ctx.defers.push(DeferItem.Code(DeferCode { expr = d.expr, cx = ctx.cur_ctx }))
+        Defer(d) => if !defer_to_release(ctx, bb, &d) {
+            ctx.defers.push(DeferItem.Code(DeferCode { expr = d.expr, cx = ctx.cur_ctx }))
+        }
 
         // Not lowered yet - named rather than caught by a wildcard, so adding a `Stmt` variant is a
         // compile error here instead of a silent skip.
@@ -2403,6 +2664,31 @@ fn lower_let(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, l: &LetStmt) {
     let unresolved = tyit(ctx).is_var(ty)
     if unresolved {
         let _r = unlowerable(ctx)
+        return
+    }
+
+    const in_frame = frame_slot_at(ctx, bb, l.name_span)
+    if in_frame.is_some() {
+        const slot = in_frame.unwrap()
+        l.init match {
+            Some(e) => bind_in_slot(
+                ctx,
+                bb,
+                env,
+                l.name,
+                lower_adapted(ctx, bb, env, e, &ty),
+                ty,
+                slot,
+            )
+            None => {
+                bb.memset(slot, Operand.IntConst(0), Operand.IntConst(lay_of(ctx, ty).size as i64))
+                if is_by_ref(ctx, &ty) {
+                    env.bind_aggregate(l.name, slot, ty)
+                } else {
+                    env.bind_slot(l.name, slot, ir_of(ctx, ty), ty)
+                }
+            }
+        }
         return
     }
 
@@ -2902,7 +3188,17 @@ fn lower_for_iter(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, f: &ForStmt) {
 
     bb.move_to(&body)
     let scope = env.mark()
-    if ol.is_niche {
+    const var_frame = frame_slot_at(ctx, bb, f.var_span)
+    if var_frame.is_some() {
+        const v = if ol.is_niche {
+            nxt
+        } else if is_by_ref(ctx, &ety) {
+            bb.gep(nxt, Operand.IntConst(ol.payload_offset as i64))
+        } else {
+            bb.load(ir_of(ctx, ety), bb.gep(nxt, Operand.IntConst(ol.payload_offset as i64)))
+        }
+        bind_in_slot(ctx, bb, env, f.var_name, v, ety, var_frame.unwrap())
+    } else if ol.is_niche {
         // The payload pointer IS the value; the loop var is a &T.
         let slot = alloc_slot(bb, IrType.Ptr)
         bb.store(IrType.Ptr, nxt, slot)
@@ -3007,9 +3303,14 @@ fn lower_for_range(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, f: &ForStmt, rn
     let scope = env.mark()
     // The induction variable is a fresh binding per iteration, so it gets its own slot: assigning
     // it inside the body cannot perturb the loop.
-    let iv_slot = alloc_slot(bb, ir)
-    bb.store(ir, iv, iv_slot)
-    env.bind_slot(f.var_name, iv_slot, ir, ity)
+    const iv_frame = frame_slot_at(ctx, bb, f.var_span)
+    if iv_frame.is_some() {
+        bind_in_slot(ctx, bb, env, f.var_name, iv, ity, iv_frame.unwrap())
+    } else {
+        let iv_slot = alloc_slot(bb, ir)
+        bb.store(ir, iv, iv_slot)
+        env.bind_slot(f.var_name, iv_slot, ir, ity)
+    }
     ctx.loops.push(LoopFrame {
         latch = latch.label(),
         exit = exit.label(),
@@ -3074,7 +3375,7 @@ fn lower_lambda(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, lam: &LambdaExpr) 
     if info.conv == FnConv.ConvC {
         return Operand.FuncRef(info.symbol.view())
     }
-    if info.captures.len == 0 {
+    if info.closure_id.is_none() {
         return fn_value(bb, Operand.FuncRef(info.symbol.view()), Operand.NullPtr)
     }
     let cid = info.closure_id.unwrap()
@@ -3086,16 +3387,31 @@ fn lower_lambda(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, lam: &LambdaExpr) 
         return unlowerable(ctx)
     }
     let st = target.unwrap()
-    // Zero-fill so field padding reads deterministically - see `lower_variant_call`.
-    let slot = bb.stack_slot(st.layout.size as u64, st.layout.align as u64)
+    // An owned body keeps the closure objects of its lambdas in its frame: whatever runs them may
+    // outlive its call. Zero-fill so field padding reads deterministically - see
+    // `lower_variant_call`.
+    let slot = frame_slot_at(
+        ctx,
+        bb,
+        lam.span,
+    ) ?? bb.stack_slot(st.layout.size as u64, st.layout.align as u64)
     bb.memset(slot, Operand.IntConst(0), Operand.IntConst(st.layout.size as i64))
+    const first = if info.owned { 1 } else { 0 }
+    if info.owned {
+        const release = fn_value(bb, Operand.FuncRef(release_symbol(ctx, info)), slot)
+        bb.memcpy(
+            bb.gep(slot, Operand.IntConst(st.layout.offsets[0] as i64)),
+            release,
+            Operand.IntConst(16),
+        )
+    }
     for i in 0..info.captures.len {
         let cap = &info.captures[i]
         let found = env.get(cap.name)
         if found.is_none() {
             return unlowerable_about(ctx, "unbound capture", cap.name)
         }
-        let fp = bb.gep(slot, Operand.IntConst(st.layout.offsets[i] as i64))
+        let fp = bb.gep(slot, Operand.IntConst(st.layout.offsets[first + i] as i64))
         bb.store(IrType.Ptr, found.unwrap().addr, fp)
     }
     return slot
@@ -3143,6 +3459,9 @@ fn lower_call(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &CallExpr) Ope
     let folded = intercept_rtti(ctx, sym, sig)
     if folded.is_some() {
         return folded.unwrap()
+    }
+    if releases_owned_fn(ctx, &target.unwrap(), sig) {
+        return lower_owned_release(ctx, bb, env, call)
     }
     if starts_with(sym, "std__runtime__coro__context_0address") {
         return ctx.cur_ctx
@@ -4110,6 +4429,60 @@ fn well_known_ty(ctx: &LowerCtx, fqn: String) Ty? {
     return Some(ctx.it.nominal_of(id.unwrap(), &no_args))
 }
 
+// Whether a call is the release of an owned closure: a `deinit` whose one parameter is an `owned
+// fn` (RFC-045). Its body is a placeholder; the closure knows its own release.
+fn releases_owned_fn(ctx: &LowerCtx, t: &ResolvedTarget, sig: &FnSig) bool {
+    if sig.params.len != 1 {
+        return false
+    }
+    const owned = tn(ctx, sig.params[0]) match {
+        NFunc(f) => f.owned
+        _ => false
+    }
+    if !owned {
+        return false
+    }
+    const fid = t.* match {
+        RtFunction(f) => Some(f)
+        RtSpecialized(sid) => Some(ctx.result.specializations.get(sid).function_id)
+        _ => null
+    }
+    if fid.is_none() {
+        return false
+    }
+    return ctx.result.functions.find_by_id(fid.unwrap()) match {
+        Some(f) => f.name == "deinit"
+        None => false
+    }
+}
+
+// Calls the release entry the closure object keeps as its first field, with the object as `env`.
+fn lower_owned_release(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &CallExpr) Operand {
+    const arg = call.callee.* match {
+        MemberAccess(ma) => ma.receiver
+        _ => if call.args.len == 1 {
+            call.args[0] match {
+                Positional(e) => e
+                Named(n) => n.value
+            }
+        } else {
+            return unlowerable_why(ctx, "owned closure release")
+        }
+    }
+    const handle = lower_expr(ctx, bb, env, arg)
+    const obj = bb.load(IrType.Ptr, bb.gep(handle, Operand.IntConst(8)))
+    const code = bb.load(IrType.Ptr, obj)
+    const self_env = bb.load(IrType.Ptr, bb.gep(obj, Operand.IntConst(8)))
+    let ptys: List(IrType) = list(2)
+    ptys.push(IrType.Ptr)
+    ptys.push(IrType.Ptr)
+    let args: List(Operand) = list(2)
+    args.push(ctx.cur_ctx)
+    args.push(self_env)
+    bb.call_indirect_void(code, ptys, args, CallConv.Flang)
+    return Operand.IntConst(0)
+}
+
 // The constant for a `core.rtti.size_of`/`align_of`/`type_info` specialization call: the
 // instantiated `Type(T)` parameter names a concrete T whose layout and descriptor are known here.
 // Null for every other callee - the call emits normally.
@@ -4494,6 +4867,18 @@ fn lower_field_init(
 // partially-lowered match is worse than none: an unlowerable pattern has no honest test operand,
 // and guessing either way silently takes or skips the wrong arm.
 
+// Whether `e` names storage that outlives the expression: a binding, a dereference, or a field or
+// element of one.
+fn names_storage(e: &Expr) bool {
+    return e.* match {
+        Identifier(_) => true
+        Dereference(_) => true
+        MemberAccess(ma) => names_storage(ma.receiver)
+        Index(ix) => names_storage(ix.receiver)
+        _ => false
+    }
+}
+
 fn lower_match(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, m: &MatchExpr) Operand {
     for i in 0..m.arms.len {
         if !pattern_supported(ctx, m.arms[i].pattern) {
@@ -4525,7 +4910,10 @@ fn lower_match(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, m: &MatchExpr) Oper
 
         bb.move_to(&arm_bb)
         let scope = env.mark()
+        const saved_temp = ctx.match_on_temp
+        ctx.match_on_temp = !names_storage(m.scrutinee)
         bind_pattern(ctx, bb, env, arm.pattern, scrut, &scrut_ty)
+        ctx.match_on_temp = saved_temp
 
         // A guard runs with the arm's bindings in scope and, when it fails, falls through to the
         // next arm exactly as a failed test does.
@@ -5098,7 +5486,7 @@ fn bind_pattern(
     scrut_ty: &Ty,
 ) {
     pat.* match {
-        Variable(v) => bind_matched(ctx, bb, env, v.name, scrut, scrut_ty)
+        Variable(v) => bind_matched(ctx, bb, env, v.span, v.name, scrut, scrut_ty)
         EnumVariant(ev) => bind_variant_payload(ctx, bb, env, &ev, scrut, scrut_ty)
         Struct(sp) => bind_struct_pattern(ctx, bb, env, &sp, scrut, scrut_ty)
         Tuple(tp) => bind_tuple_pattern(ctx, bb, env, &tp, scrut, scrut_ty)
@@ -5124,7 +5512,7 @@ fn bind_struct_pattern(
         let f = m.unwrap()
         sp.fields[i].binding match {
             Some(p) => bind_pattern(ctx, bb, env, p, f.0, &f.1)
-            None => bind_matched(ctx, bb, env, sp.fields[i].name, f.0, &f.1)
+            None => bind_matched(ctx, bb, env, sp.fields[i].span, sp.fields[i].name, f.0, &f.1)
         }
     }
 }
@@ -5154,7 +5542,20 @@ fn bind_tuple_pattern(
 // scrutinee and the name binds to it directly, so the arm sees the matched value itself: reading a
 // payload through `&binding` yields a pointer into the scrutinee, and writing through the binding
 // reaches it. A scalar gets a slot like any other local, so the arm body may assign to it.
-fn bind_matched(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, name: String, value: Operand, ty: &Ty) {
+fn bind_matched(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    span: SourceSpan,
+    name: String,
+    value: Operand,
+    ty: &Ty,
+) {
+    const in_frame = frame_slot_at(ctx, bb, span)
+    if in_frame.is_some() and !(is_by_ref(ctx, ty) and !ctx.match_on_temp) {
+        bind_in_slot(ctx, bb, env, name, value, ty.*, in_frame.unwrap())
+        return
+    }
     if is_by_ref(ctx, ty) {
         env.bind_aggregate(name, value, ty.*)
         return

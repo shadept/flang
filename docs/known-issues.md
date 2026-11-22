@@ -164,6 +164,23 @@ yet:
 
 ---
 
+### RFC-045 Owned Closures: What the First Cut Leaves Out
+
+**Status:** Open
+**Affected:** `lib/flang_typer/src/checker.f` (`check_lambda`, `collect_frame`), `lib/flang_driver/src/lower.f`
+
+Owned closures type, keep their frame in the closure object, and release through `deinit` (spec
+7.3). Not yet:
+
+- **A `fn` value where an `owned fn` is expected** is refused as E2011 ("no matching overload")
+  rather than with a diagnostic that says only a lambda written there converts.
+- **The release overloads** are one `deinit` per arity; an owned closure with more parameters than
+  `core.deinit` declares has no `deinit` to call.
+
+**Related tests:** `owned_closures/*.f`
+
+---
+
 ### RFC-048 Frame-Bound Values: What the First Cut Leaves Out
 
 **Status:** Open
@@ -177,7 +194,6 @@ Frame-bound values are checked (spec 7.3, E2166, E2167). Not yet:
 - **A store through a reference the checker cannot trace** (a call result, a field holding a
   reference) accepts what the caller lent, so a function that stashes a `fn` parameter in long-lived
   storage is unchecked. A kind for closures of unknown lifetime would check it.
-- **`?` returning a frame-bound error payload** is not checked against E2166.
 
 **Related tests:** `closures/frame_bound_*.f`
 
