@@ -11362,12 +11362,15 @@ fn check_call(self: &Checker, call: &CallExpr, expected: Ty? = null) Ty {
     return ty
 }
 
+// A local named as a call's receiver: `s` in `s.spawn(...)`, or a callable value itself, as `on` in
+// `on(op) { ... }`, which calls its `op_call` with it.
 fn receiver_decl(self: &Checker, call: &CallExpr) NodeId? {
     return call.callee.* match {
         MemberAccess(ma) => ma.receiver.* match {
             Identifier(id) => own_local_decl(self, self.node_of(id.span))
             _ => null
         }
+        Identifier(id) => own_local_decl(self, self.node_of(id.span))
         _ => null
     }
 }

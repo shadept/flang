@@ -373,7 +373,7 @@ pub fn deinit(self: move Channel($T)) {
 // operation would return. The arm completes at once if a value is ready, the channel is closed, or
 // the current scope is cancelled.
 pub fn op_call(self: &Selector($R), op: move RecvOp($T), handler: move $F)
-where F: fn(move Result(T, RecvError)) R {
+where F: #scoped fn(move Result(T, RecvError)) R {
     if self.__won() {
         release(handler)
         return
@@ -422,7 +422,7 @@ where F: fn(move Result(T, RecvError)) R {
 // operation would return. The arm completes at once if a receiver is waiting, there is room, the
 // channel is closed, or the current scope is cancelled. If another arm wins, the value is released.
 pub fn op_call(self: &Selector($R), op: move SendOp($T), handler: move $F)
-where F: fn(move Result((), SendError(T))) R {
+where F: #scoped fn(move Result((), SendError(T))) R {
     if self.__won() {
         release(op.__value)
         release(handler)

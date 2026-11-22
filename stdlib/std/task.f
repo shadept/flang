@@ -138,15 +138,15 @@ type ScopeRecord = struct {
 }
 
 // TaskSlot holds a spawned task's job and function and, once it has run, its result.
-type TaskSlot(T) = struct {
+type TaskSlot(T, F) = struct {
     job: Job
-    body: fn() T
+    body: F
     result: T
 }
 
 // LaunchSlot holds a launched task's function.
-type LaunchSlot = struct {
-    body: fn()
+type LaunchSlot(F) = struct {
+    body: F
 }
 
 // RootSlot holds the body of an outermost scope until the coroutine running it takes it, and then
@@ -223,27 +223,22 @@ pub fn concurrent(start: Start, #it(scope) body: owned fn(&Scope) $R) R {
 
 // Starts `body` as a task of the scope, in the scope's default start mode, and returns a handle to
 // its result.
-pub fn spawn(self: &Scope, body: fn() $T) Task(T) {
+pub fn spawn(self: &Scope, body: move $F) Task($T) where F: #scoped fn() T {
     return spawn(self, self.__start, body)
 }
 
 // Starts `body` as a task of the scope and returns a handle to its result. An eager task is
 // runnable at once. A lazy task starts when first awaited or started, and never runs if neither
 // happens before the scope ends.
-pub fn spawn(self: &Scope, start: Start, body: fn() $T) Task(T) {
-    const entry: fn(&u8) = { p: &u8 =>
-        const slot = p as &TaskSlot(T)
-        context(job = &slot.job) {
-            slot.result = slot.body()
-        }
-    }
+pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scoped fn() T {
+    const entry: fn(&u8) = { p: &u8 => run_spawned(p as &TaskSlot(T, F)) }
     const slot = arena_slot(
         &self.__record.arena,
-        size_of(TaskSlot(T)),
-        align_of(TaskSlot(T)),
-    ) as &TaskSlot(T)
+        size_of(TaskSlot(T, F)),
+        align_of(TaskSlot(T, F)),
+    ) as &TaskSlot(T, F)
     slot.job = Job { parent = Some(&self.__record.job), cancelled = false }
-    slot.body = body
+    slot.body = move body
     const i = add_task(self, &slot.job, entry, slot as &u8)
     const gen = task_record(i).gen
     start match {
@@ -255,15 +250,26 @@ pub fn spawn(self: &Scope, start: Start, body: fn() $T) Task(T) {
 
 // Starts `body` as a task of the scope that has no result. The task is runnable at once, whatever
 // the scope's default start mode; `join` waits for it.
-pub fn launch(self: &Scope, body: fn()) {
-    const entry: fn(&u8) = { p: &u8 => (p as &LaunchSlot).body() }
+pub fn launch(self: &Scope, body: move $F) where F: #scoped fn() {
+    const entry: fn(&u8) = { p: &u8 => run_launched(p as &LaunchSlot(F)) }
     const slot = arena_slot(
         &self.__record.arena,
-        size_of(LaunchSlot),
-        align_of(LaunchSlot),
-    ) as &LaunchSlot
-    slot.body = body
+        size_of(LaunchSlot(F)),
+        align_of(LaunchSlot(F)),
+    ) as &LaunchSlot(F)
+    slot.body = move body
     start_task(add_task(self, &self.__record.job, entry, slot as &u8))
+}
+
+// The task slot holds its function by value, copied out of the frame that wrote it (RFC-048).
+fn run_spawned(slot: &TaskSlot($T, $F)) where F: fn() T {
+    context(job = &slot.job) {
+        slot.result = slot.body()
+    }
+}
+
+fn run_launched(slot: &LaunchSlot($F)) where F: fn() {
+    slot.body()
 }
 
 // Starts a lazy task. Does nothing if the task has already started.
@@ -466,7 +472,7 @@ pub fn select(#it(on) body: owned fn(&Selector($R))) R {
 // takes no argument; `await` the task for its result.
 //
 // Panics if the task's scope has ended.
-pub fn op_call(self: &Selector($R), task: &Task($T), handler: move $F) where F: fn() R {
+pub fn op_call(self: &Selector($R), task: &Task($T), handler: move $F) where F: #scoped fn() R {
     if self.__won() {
         release(handler)
         return
