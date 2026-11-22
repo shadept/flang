@@ -95,6 +95,7 @@ it was replaced before it shipped.
 | [045](045-owned-closures-and-renamed-it.md) | Owned closures and a renamed `it` | language | SH-97 |
 | [046](046-lexical-scopes-for-types.md) | Lexical scopes for type declarations | language | P-SH-9 |
 | [047](047-type-parameters-on-the-name.md) | Type parameters on the name | language | SH-112 |
+| [048](048-closure-kinds-by-lifetime.md) | Closure kinds by lifetime | language | SH-98 |
 | [050](050-pointers-never-own.md) | Pointers never own | language | SH-136 |
 | [098](098-context-across-libraries.md) | Context across separately compiled libraries | compiler | SH-18 |
 | [099](099-stack-only-types-and-bindings.md) | `#stack` types and stack-only bindings | language | SH-69 |
