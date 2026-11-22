@@ -430,6 +430,8 @@ pub type Checker = struct {
     rigid_flagged: Set(NodeId)
     // Set while an instantiation of a flagged template is checked.
     skip_ownership: bool
+    // Frame-boundness by type, for this check run (RFC-048).
+    frame_bound: Dict(Ty, bool)
     // Set while `check_template_rigid` runs, with the template it checks and each rigid variable's
     // template variable.
     rigid_mode: bool
@@ -882,6 +884,7 @@ pub fn checker() Checker {
         tp_names = dict(),
         rigid_flagged = set(),
         skip_ownership = false,
+        frame_bound = dict(),
         rigid_mode = false,
         rigid_fid = 0u32,
         rigid_tvars = dict(),
@@ -1133,6 +1136,7 @@ type RetiredName = struct {
 }
 
 pub fn deinit(self: move Checker) {
+    self.frame_bound.deinit()
     self.engine.deinit()
     self.env.deinit()
     self.temp.deinit()
@@ -17909,7 +17913,6 @@ type FbBinding = struct {
 
 type FbPass = struct {
     bindings: Dict(NodeId, FbBinding)
-    tracked: Dict(Ty, bool)
     depth: u32
     round: u32
     changed: bool
@@ -17931,13 +17934,13 @@ fn fb_check_body(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret
     fb_run(self, body, params, ret)
 }
 
-// Homes only grow and targets only shrink, so the rounds reach a fixpoint; the last walk reports.
+// Homes only grow and targets only shrink, so the rounds reach a fixpoint; the last walk reports. A
+// binding is declared before any read of it, so only a later raise sends the walk round again.
 fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, owned: bool = false) {
     const r = ret.map { self.engine.resolve(it) }
     const returns = r.is_some() and r.unwrap() != TY_VOID and r.unwrap() != TY_NEVER
     let p = FbPass {
         bindings = dict(),
-        tracked = dict(),
         depth = FB_PARAMS,
         round = 0,
         changed = false,
@@ -17948,7 +17951,6 @@ fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, 
     }
     p.ret_tracked = returns and fb_tracked(self, &p, r.unwrap())
     defer p.bindings.deinit()
-    defer p.tracked.deinit()
     params match {
         Some(ps) => fb_bind_params(self, &p, ps)
         None => {}
@@ -17970,11 +17972,16 @@ fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, 
 
 fn fb_bind_params(self: &Checker, p: &FbPass, params: FunctionParam[]) {
     for &prm in params {
+        const home = if fb_tracked_at(self, p, prm.span) {
+            FbHome { depth = FB_PARAMS, via = prm.name }
+        } else {
+            fb_none()
+        }
         p.bindings.set(
             self.node_of(prm.span),
             FbBinding {
                 depth = if p.owned { FB_PARAMS } else { FB_TOP },
-                home = FbHome { depth = FB_PARAMS, via = prm.name },
+                home = home,
                 target = FbRoot { depth = FB_PARAMS, decl = null },
                 alias = null,
             },
@@ -18087,7 +18094,6 @@ fn fb_declare(p: &FbPass, decl: NodeId, depth: u32, home: FbHome, target: FbRoot
             decl,
             FbBinding { depth = depth, home = home, target = target, alias = alias },
         )
-        p.changed = true
         return
     }
     fb_raise(p, decl, home)
@@ -18177,13 +18183,13 @@ fn fb_tracked(self: &Checker, p: &FbPass, ty: Ty) bool {
         _ => {}
     }
     const t = self.engine.zonk(peeled)
-    const known = p.tracked.get(t)
-    if known.is_some() {
-        return known.unwrap()
-    }
-    const fb = is_frame_bound_ty(&self.engine.interner, &self.nominals, &self.closures, t)
-    p.tracked.set(t, fb)
-    return fb
+    return is_frame_bound_ty(
+        &self.engine.interner,
+        &self.nominals,
+        &self.closures,
+        &self.frame_bound,
+        t,
+    )
 }
 
 fn fb_expr(self: &Checker, p: &FbPass, e: &Expr) FbHome {
@@ -18471,58 +18477,46 @@ fn fb_lambda(self: &Checker, p: &FbPass, lam: &LambdaExpr) FbHome {
 // not outlive any of them; each one's binding now holds it. The callee itself is not kept: calling
 // a closure stores nothing into its arguments.
 fn fb_call(self: &Checker, p: &FbPass, c: &CallExpr) FbHome {
-    const callee = own_callee(self, c)
     let args: List(FbArg) = list(c.args.len + 1)
     defer args.deinit()
     let h = fb_none()
     c.callee.* match {
         MemberAccess(ma) => {
-            if callee.ufcs {
-                const r = own_strip_move(ma.receiver)
-                const rh = fb_expr(self, p, r)
-                args.push(FbArg {
-                    expr = r,
-                    home = rh,
-                    mode = own_param_mode(self, &callee, 0, ""),
-                })
-            } else {
-                h = fb_expr(self, p, c.callee)
-            }
+            const r = own_strip_move(ma.receiver)
+            args.push(FbArg { expr = r, home = fb_expr(self, p, r), at = FbArgAt.Receiver })
         }
         _ => h = fb_expr(self, p, c.callee)
     }
-    let i = callee.shift
+    let k = 0usize
     for &arg in c.args {
         arg.* match {
             Positional(e) => {
-                const slot = own_slot(&callee, e, i)
-                args.push(FbArg {
-                    expr = e,
-                    home = fb_expr(self, p, e),
-                    mode = own_param_mode(self, &callee, slot, ""),
-                })
-                i = i + 1
+                args.push(FbArg { expr = e, home = fb_expr(self, p, e), at = FbArgAt.Position(k) })
+                k = k + 1
             }
             Named(n) => args.push(FbArg {
                 expr = n.value,
                 home = fb_expr(self, p, n.value),
-                mode = own_param_mode(self, &callee, 0, n.name),
+                at = FbArgAt.Name(n.name),
             })
         }
     }
     let kept = fb_none()
     let worst: usize? = null
-    for k in 0..args.len {
-        kept = fb_max(kept, args[k].home)
-        if worst.is_none() or args[k].home.depth > args[worst.unwrap()].home.depth {
-            worst = Some(k)
+    for i in 0..args.len {
+        kept = fb_max(kept, args[i].home)
+        if worst.is_none() or args[i].home.depth > args[worst.unwrap()].home.depth {
+            worst = Some(i)
         }
     }
     if kept.depth == FB_OUTSIDE {
         return h
     }
+    const callee = own_callee(self, c)
+    const span = expr_span(args[worst.unwrap()].expr)
     for &a in args {
-        if !a.mode.is_ref or !fb_tracked_at(self, p, expr_span(a.expr)) {
+        const mode = fb_arg_mode(self, &callee, a)
+        if mode.is_none() or !mode.unwrap().is_ref or !fb_tracked_at(self, p, expr_span(a.expr)) {
             continue
         }
         const root = a.expr.* match {
@@ -18533,16 +18527,36 @@ fn fb_call(self: &Checker, p: &FbPass, c: &CallExpr) FbHome {
                 fb_root(self, p, a.expr)
             }
         }
-        const span = if worst.is_some() { expr_span(args[worst.unwrap()].expr) } else { c.span }
         fb_check_store(self, p, kept, root, span)
     }
     return fb_max(h, kept)
 }
 
+// The parameter an argument fills; null for a member callee that is not a receiver, a field holding
+// a function value.
+fn fb_arg_mode(self: &Checker, callee: &OwnCallee, a: &FbArg) OwnMode? {
+    return a.at match {
+        Receiver => if callee.ufcs { Some(own_param_mode(self, callee, 0, "")) } else { null }
+        Position(k) => Some(own_param_mode(
+            self,
+            callee,
+            own_slot(callee, a.expr, callee.shift + k),
+            "",
+        ))
+        Name(n) => Some(own_param_mode(self, callee, 0, n))
+    }
+}
+
 type FbArg = struct {
     expr: &Expr
     home: FbHome
-    mode: OwnMode
+    at: FbArgAt
+}
+
+type FbArgAt = enum {
+    Receiver
+    Position(usize)
+    Name(String)
 }
 
 pub fn check_all(
@@ -18556,6 +18570,7 @@ pub fn check_all(
     recollect: &List(bool)? = null,
     demanded: &List(bool)? = null,
 ) TypeCheckResult {
+    self.frame_bound.clear()
     let seq = visit_sequence(self, modules.len, order)
     defer seq.deinit()
     self.nominals.clear_solved()

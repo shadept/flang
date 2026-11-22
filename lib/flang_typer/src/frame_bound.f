@@ -10,6 +10,7 @@
 //
 // Type arguments can lead back to the nominal being walked (`Node(List(Node))`); its fields add
 // nothing on the way back, since whatever in them makes it frame-bound is found on the first visit.
+// An answer reached across such a cut is provisional unless it is true, so only those are memoized.
 
 import std.collections.dict
 import std.collections.list
@@ -24,9 +25,17 @@ pub fn is_frame_bound_ty(
     it: &TypeInterner,
     reg: &NominalRegistry,
     closures: &Dict(NominalId, ClosureSig),
+    memo: &Dict(Ty, bool),
     ty: Ty,
 ) bool {
-    let w = FbWalk { it = it, reg = reg, closures = closures, visiting = list(0) }
+    let w = FbWalk {
+        it = it,
+        reg = reg,
+        closures = closures,
+        memo = memo,
+        visiting = list(0),
+        cuts = 0,
+    }
     defer w.visiting.deinit()
     return walk(&w, ty)
 }
@@ -35,7 +44,9 @@ type FbWalk = struct {
     it: &TypeInterner
     reg: &NominalRegistry
     closures: &Dict(NominalId, ClosureSig)
+    memo: &Dict(Ty, bool)
     visiting: List(NominalId)
+    cuts: usize
 }
 
 fn walk(w: &FbWalk, ty: Ty) bool {
@@ -59,18 +70,25 @@ fn walk_span(w: &FbWalk, span: ChildSpan) bool {
 }
 
 fn walk_nominal(w: &FbWalk, ty: Ty, nn: &NNominalNode) bool {
-    if w.closures.get_ref(nn.id).is_some() or walk_span(w, nn.args) {
-        return true
+    const known = w.memo.get(ty)
+    if known.is_some() {
+        return known.unwrap()
     }
     if w.visiting.contains(nn.id) {
+        w.cuts = w.cuts + 1
         return false
     }
+    const cuts = w.cuts
     w.visiting.push(nn.id)
-    const found = w.reg.get(nn.id).* match {
+    const found = w.closures.get_ref(nn.id).is_some() or walk_span(w, nn.args)
+        or w.reg.get(nn.id).* match {
         NomStruct(sd) => walk_struct(w, ty, &sd, nn)
         NomEnum(ed) => walk_enum(w, ty, &ed, nn)
     }
     const _v = w.visiting.pop()
+    if found or w.cuts == cuts {
+        w.memo.set(ty, found)
+    }
     return found
 }
 
