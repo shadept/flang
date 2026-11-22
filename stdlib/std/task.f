@@ -149,10 +149,11 @@ type LaunchSlot = struct {
     body: fn()
 }
 
-// RootSlot holds the body of an outermost scope and, once it has run, its value.
+// RootSlot holds the body of an outermost scope until the coroutine running it takes it, and then
+// its value.
 type RootSlot(R) = struct {
     start: Start
-    body: fn(&Scope) R
+    body: Option(owned fn(&Scope) R)
     result: R
 }
 
@@ -186,25 +187,25 @@ const task_pools = TaskPools {
 
 // Runs `body` with a new scope and returns its value once every task the scope started has
 // finished. Called outside any scope, it starts the runtime and blocks the calling thread until
-// then; called inside a task, it blocks only that task.
+// then; called inside a task, it blocks only that task. The body may return while its tasks still
+// run: its locals stay alive, and its defers wait, until the scope has joined them.
 //
-// Panics if `body` returns while a task it started is still running, if a task of the scope
-// panicked, or if the scope can never finish.
-pub fn concurrent(#it(scope) body: fn(&Scope) $R) R {
+// Panics if a task of the scope panicked, or if the scope can never finish.
+pub fn concurrent(#it(scope) body: owned fn(&Scope) $R) R {
     return concurrent(Start.Eager, body)
 }
 
 // Runs `body` like `concurrent(body)`, with `start` as the scope's default start mode.
-pub fn concurrent(start: Start, #it(scope) body: fn(&Scope) $R) R {
+pub fn concurrent(start: Start, #it(scope) body: owned fn(&Scope) $R) R {
     if current_coroutine().is_some() {
         return run_scope(start, body)
     }
     let root: RootSlot(R)
     root.start = start
-    root.body = body
+    install(&root.body, Some(move body))
     const entry: fn(&u8) = { p: &u8 =>
         const r = p as &RootSlot(R)
-        r.result = run_scope(r.start, r.body)
+        r.result = run_scope(r.start, replace(&r.body, null).unwrap())
     }
     const c = spawn(entry, &root as &u8)
     run_coroutines()
@@ -213,6 +214,7 @@ pub fn concurrent(start: Start, #it(scope) body: fn(&Scope) $R) R {
     }
     const panicked = c.panicked
     c.deinit()
+    root.body.deinit()
     if panicked {
         panic("concurrent: a task panicked")
     }
@@ -302,16 +304,19 @@ pub fn join(self: &Scope) {
         Some(c) => c
         None => panic("join: outside a concurrent scope")
     }
-    const s = self.__record
+    wait_for_tasks(self.__record, me)
+    if self.__record.panicked {
+        panic("join: a task panicked")
+    }
+}
+
+fn wait_for_tasks(s: &ScopeRecord, me: &Coroutine) {
     loop {
         if s.live == 0 {
             break
         }
         s.joiner = Some(me)
         park()
-    }
-    if s.panicked {
-        panic("join: a task panicked")
     }
 }
 
@@ -413,7 +418,7 @@ type Select = struct {
     won: &Arm?
     // Whether an arm completed while the body ran, its handler already run.
     decided: bool
-    // Whether the body has called `wait`.
+    // Whether the race has been decided, after the body returned.
     waited: bool
     // Whether the winner won by the scope's cancellation.
     cancelled: bool
@@ -426,19 +431,19 @@ type ArmArena = struct {
     next: &ArmArena?
 }
 
-// Runs `body`, which registers arms with `on(op) { ... }` and ends with `on.wait()`, and returns
-// the value the handler of the one arm whose operation completes first returns. Arms are tried in
-// order as they register: the first whose operation can complete at once wins, its handler runs,
-// and later arms are dropped unperformed. If none can, `wait` blocks the calling task until one
-// completes, then runs that arm's handler. Every other operation is withdrawn without taking
-// effect; a send that loses releases its value.
+// Runs `body`, which registers arms with `on(op) { ... }`, and returns the value the handler of the
+// one arm whose operation completes first returns. Arms are tried in order as they register: the
+// first whose operation can complete at once wins, and later arms are dropped unperformed. Once the
+// body returns, if none has won, the calling task blocks until one completes. The winner's handler
+// then runs, while the body's locals are still alive, and every other operation is withdrawn
+// without taking effect; a send that loses releases its value. The body is released last.
 //
 // Once the current scope is cancelled, the first channel arm completes with a cancellation error. A
 // select whose arms are all tasks keeps waiting, as `await` does.
 //
-// Panics if `body` returns without calling `wait`, if it registers no arm, or if an arm that cannot
-// complete at once registers outside every scope.
-pub fn select(#it(on) body: fn(&Selector($R))) R {
+// Panics if the body registers no arm, if an arm registers once the race is decided, or if an arm
+// that cannot complete at once registers outside every scope.
+pub fn select(#it(on) body: owned fn(&Selector($R))) R {
     let result: R
     let state = Select {
         arms = null,
@@ -451,26 +456,10 @@ pub fn select(#it(on) body: fn(&Selector($R))) R {
     }
     let sel = Selector(R) { __select = &state, __result = &result }
     body(&sel)
-    if !state.waited {
-        state.won = null
-        state.withdraw_losers()
-        release_arm_arena(state.arena)
-        panic("select: the body returned without calling `wait`")
-    }
+    state.finish()
+    body.deinit()
     release_arm_arena(state.arena)
     return move result
-}
-
-// Blocks the calling task until an arm of the select has won, unless one already has, then
-// withdraws the other arms and runs the winner's handler. The body of `select` ends with it: a
-// handler may refer to the body's locals, which live only until the body returns.
-//
-// Panics if no arm was registered, or if `wait` was already called, from the body or a handler.
-pub fn wait(self: &Selector($R)) {
-    if self.__select.waited {
-        panic("select: `wait` called twice")
-    }
-    self.__select.finish()
 }
 
 // Registers a select arm that wins once the task has finished. A lazy task is started. The handler
@@ -512,10 +501,10 @@ pub fn op_call(self: &Selector($R), task: &Task($T), handler: move $F) where F: 
 
 // Returns whether an arm of the select has already won.
 //
-// Panics after `wait`: every arm registers before it.
+// Panics once the race is decided: every arm registers before it, from the body.
 pub fn __won(self: &Selector($R)) bool {
     if self.__select.waited {
-        panic("select: an arm registered after `wait`")
+        panic("select: an arm registered after the body returned")
     }
     return self.__select.won.is_some() or self.__select.decided
 }
@@ -785,14 +774,17 @@ fn free_tasks(tasks: move List(Task($T))) {
     leak(tasks)
 }
 
-fn run_scope(start: Start, body: fn(&Scope) $R) R {
+// The body is released inside the scope's context, once its tasks have finished: its top-scope
+// defers run under the context its call ran in, and nothing it started still reads its frame.
+fn run_scope(start: Start, body: owned fn(&Scope) $R) R {
     const record = acquire_scope(context.job)
     context(job = &record.job) {
         let s = Scope { __record = record, __ctx = context_address(), __start = start }
         const r = body(&s)
+        wait_for_tasks(record, current_coroutine().unwrap())
+        body.deinit()
         close_scope(record) match {
             0 => {}
-            1 => panic("concurrent: the body returned while a task still runs; await or join first")
             _ => panic("concurrent: a task panicked")
         }
         return r
@@ -1168,7 +1160,6 @@ test "select over tasks wins on the first to finish" {
         const which = select {
             on(&slow) { 10 }
             on(&fast) { 20 }
-            on.wait()
         }
         which + slow.await() + fast.await()
     }

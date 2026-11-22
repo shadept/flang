@@ -1,14 +1,18 @@
 //! TEST: task_body_returns_early
-//! EXIT: 1
-//! STDOUT: concurrent: the body returned while a task still runs; await or join first
+//! EXIT: 0
+//! STDOUT: task reads message
+//! STDOUT: body defer
 
-// A scope body that returns while one of its tasks still runs panics.
-
+import std.io
 import std.task
 
-fn noop() {}
-
+// A scope body may return while its tasks run: its locals stay alive, and its defers wait, until
+// the scope has joined them.
 pub fn main() i32 {
-    concurrent { scope.launch { noop() } }
+    concurrent {
+        const msg: String = "task reads message"
+        defer println("body defer")
+        scope.launch { println(msg) }
+    }
     return 0
 }

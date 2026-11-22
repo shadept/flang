@@ -6,9 +6,6 @@
 
 import std.io
 
-#intrinsic
-pub fn deinit(self: move owned fn($A) $R) {}
-
 type Later = struct {
     f: fn() i32
 }

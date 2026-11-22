@@ -32,7 +32,6 @@ fn next_event(data: &Channel(i32), out: &Channel(i32), worker: &Task(i32)) Event
         }
         on(out.send(1)) { Event.Sent }
         on(worker) { Event.Finished }
-        on.wait()
     }
 }
 

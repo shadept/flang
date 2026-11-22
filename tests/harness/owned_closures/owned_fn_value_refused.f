@@ -2,12 +2,6 @@
 //! COMPILE-ERROR: E2011
 //! EXIT: 1
 
-#intrinsic
-pub fn deinit(self: move owned fn() $R) {}
-
-#intrinsic
-pub fn deinit(self: move owned fn($A) $R) {}
-
 fn run(body: owned fn() i32) i32 {
     const r: i32 = body()
     body.deinit()

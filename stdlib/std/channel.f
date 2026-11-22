@@ -731,7 +731,6 @@ fn __channel_test_select_two(a: &Channel(i32), b: &Channel(i32)) i32 {
     return select {
         on(a.recv()) { __channel_test_got(it) }
         on(b.recv()) { 100 + __channel_test_got(it) }
-        on.wait()
     }
 }
 
@@ -771,7 +770,6 @@ test "a select's send completes when a receiver arrives" {
             } else {
                 2
             } }
-            on.wait()
         }
         which * 100 + rx.await()
     }
@@ -793,7 +791,6 @@ test "a losing send releases its value" {
                 0
             }
             on(ready.recv()) { __channel_test_got(it) }
-            on.wait()
         }
     }
     full.deinit()
@@ -830,7 +827,6 @@ fn __channel_test_local_after_wait(ch: &Channel(i32)) i32 {
     return select {
         const local = 1234
         on(ch.recv()) { local + (it ?? 0) }
-        on.wait()
     }
 }
 

@@ -7,12 +7,6 @@
 
 import std.io
 
-#intrinsic
-pub fn deinit(self: move owned fn() $R) {}
-
-#intrinsic
-pub fn deinit(self: move owned fn($A) $R) {}
-
 // An inner block's defer runs when the block ends; the top scope's run at the release, last first.
 fn run(body: owned fn()) {
     body()

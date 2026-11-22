@@ -1,9 +1,6 @@
 //! TEST: owned_lends_as_fn
 //! EXIT: 12
 
-#intrinsic
-pub fn deinit(self: move owned fn($A) $R) {}
-
 fn apply(f: fn(i32) i32, x: i32) i32 {
     return f(x)
 }

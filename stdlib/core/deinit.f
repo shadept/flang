@@ -25,3 +25,17 @@ pub fn no_copy() NoCopy {
 pub fn deinit(self: move NoCopy) {
     leak(self)
 }
+
+// Release an owned closure (RFC-045): run the defers its body's top scope reached, last first, and
+// end its frame. One declaration per arity; the compiler supplies the body.
+#intrinsic
+pub fn deinit(self: move owned fn() $R) {}
+
+#intrinsic
+pub fn deinit(self: move owned fn($A) $R) {}
+
+#intrinsic
+pub fn deinit(self: move owned fn($A, $B) $R) {}
+
+#intrinsic
+pub fn deinit(self: move owned fn($A, $B, $C) $R) {}
