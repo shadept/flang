@@ -1004,6 +1004,13 @@ A lambda with no captured names desugars to a synthesised module-level function.
 - `owned` is not a bound (E2168), and does not combine with `#foreign`.
 - Inside an owned lambda, its parameters and top-block bindings count as lent by its owner for frame-bound values (below): a closure borrowing them may be stored where the owner can reach it.
 
+**Scoped closures** (RFC-048). A bound `where F: #scoped fn(P...) R` describes a callee that keeps the closure, by value, until a scope ends: a task, a select arm. A lambda written in that slot captures by the lifetime of what it captures:
+
+- When the call's receiver is a parameter of an owned lambda enclosing the call, it borrows the bindings of that lambda's parameter list and top block and everything outside it, all of which live until the owner releases the body; it copies the bindings of the blocks nested in it (a loop body, an arm), which die while it may still run.
+- With any other receiver it copies every capture.
+- A copied capture is read-only in the closure (E2170) and must be copyable (E2169) and not frame-bound (E2167). A write to the original after the capture is not seen by the closure.
+- `#scoped` appears only on a bound (E2168). Another callable filling the slot, such as a `fn` value, is taken as it is.
+
 **Frame-bound values** (RFC-048). A value is frame-bound when it may borrow bindings of a call frame: a capturing closure, a `fn(...)` value, and any struct, enum, tuple, array or instance holding one, by value or among its type arguments (`FilterIter(I)`, `List(fn() i32)`). References are leaves: a `&T` is not frame-bound whatever `T` is. A `#foreign fn` value is not frame-bound. A type parameter is not either: in a generic body its values come from the caller, which checks where they go.
 
 Each frame-bound value has a home, the innermost block among the bindings it borrows: for a closure, the innermost block declaring a binding it captures, a parameter binding counting as the function's top block; for a value read from a parameter or a context field, the parameter list; for a binding, the innermost home among everything assigned or stored into it; for an aggregate or a call result, the innermost home among its parts and arguments. A value borrowing nothing has no home and goes anywhere. Otherwise:

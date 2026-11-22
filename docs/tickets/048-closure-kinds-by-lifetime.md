@@ -8,6 +8,11 @@ relates: [RFC-005, RFC-014, RFC-033, RFC-037, RFC-099]
 
 # RFC-048: Closure kinds by lifetime
 
+**Deviations.** `#scoped` appears only on a bound (`where F: #scoped fn(...)`), never on a
+parameter's type: the callee must hold the closure by value to copy it out of the creating frame,
+which a `fn` value does not allow, so the size header below is not needed. A callable other than a
+lambda written in the slot, a `fn` value among them, is taken as it is rather than refused.
+
 ## Summary
 
 How a closure captures follows from how long it can run, and the slot it fills says how long that
@@ -375,12 +380,14 @@ Requires RFC-045's owned closures, which give `#scoped` its receiver.
 | 6 | No kind for closures of unknown lifetime until a use case needs one; the copy-everything rule lives on as the `#scoped` fallback. |
 | 7 | An explicit reference for shared state in tasks is acceptable where the receiver rule does not hold; `#scoped` removes it where it does, as Kotlin's structured concurrency bounds children by their scope. |
 
-### Open
+### Taken by default, for the owner to confirm
 
-1. A write to a binding after a `#scoped` closure copied it: refused (Java's effectively final),
-   or a snapshot (C++ `[x]`)?
-2. May any module declare a `#scoped` parameter, or only `core` and `std`, as `&move` is `core`'s
-   alone?
+1. A write to a binding after a `#scoped` closure copied it is a snapshot (C++ `[x]`): the closure
+   keeps the value it copied. Refusing it would need a second analysis.
+2. Any module may declare a `#scoped` bound; the callee's obligation is documented, as an owned
+   closure's owner's is.
+
+### Open
 3. RFC-099: replace its binding rules with this RFC's derived ones and keep part 1 (declared
    stack-only types) as its subject, or drop it?
 4. Collecting closures across iterations has no form until a kind for closures of unknown lifetime

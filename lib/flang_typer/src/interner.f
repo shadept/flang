@@ -52,6 +52,8 @@ pub type NFuncNode = struct {
     conv: FnConv
     // An owned closure (RFC-045): calls as any function value, and owns the closure it holds.
     owned: bool
+    // A bound's `#scoped fn` (RFC-048): a lambda filling it copies what dies before the scope.
+    scoped: bool
 }
 
 // Whether parameter `i` of `f` is declared `move`.
@@ -106,6 +108,7 @@ pub type TyNode = enum {
 //   TAG_FUNC     a = return type       b = move bits  kids = params
 //   TAG_CFUNC    a = return type       b = move bits  kids = params
 //   TAG_OFUNC    a = return type       b = move bits  kids = params
+//   TAG_SFUNC    a = return type       b = move bits  kids = params
 //   TAG_TUPLE                                        kids = elements
 //   TAG_RECORD                                       kids = (name, type) fields
 //   TAG_NOMINAL  a = NominalId                       kids = type arguments
@@ -152,6 +155,7 @@ const TAG_RECORD: u32 = 6
 const TAG_NOMINAL: u32 = 7
 const TAG_CFUNC: u32 = 8
 const TAG_OFUNC: u32 = 9
+const TAG_SFUNC: u32 = 10
 
 pub type TypeInterner = struct {
     nodes: List(TyNode)
@@ -404,8 +408,9 @@ pub fn func_of(
     ret: Ty,
     conv: FnConv,
     owned: bool = false,
+    scoped: bool = false,
 ) Ty {
-    const tag = if owned { TAG_OFUNC } else {
+    const tag = if owned { TAG_OFUNC } else if scoped { TAG_SFUNC } else {
         conv match {
             ConvFlang => TAG_FUNC
             ConvC => TAG_CFUNC
@@ -425,6 +430,7 @@ pub fn func_of(
         ret = ret,
         conv = conv,
         owned = owned,
+        scoped = scoped,
     })
     return add(self, key, node, g)
 }
@@ -509,7 +515,7 @@ fn substitute_span(self: &TypeInterner, span: ChildSpan, subst: &Dict(VarId, Ty)
 fn substitute_func(self: &TypeInterner, f: &NFuncNode, subst: &Dict(VarId, Ty)) Ty {
     let ps = substitute_span(self, f.params, subst)
     defer ps.deinit()
-    return self.func_of(&ps, f.moves, self.substitute(f.ret, subst), f.conv, f.owned)
+    return self.func_of(&ps, f.moves, self.substitute(f.ret, subst), f.conv, f.owned, f.scoped)
 }
 
 fn substitute_tuple(self: &TypeInterner, span: ChildSpan, subst: &Dict(VarId, Ty)) Ty {
@@ -589,6 +595,9 @@ pub fn format(self: &TypeInterner, id: Ty, sb: &StringBuilder) {
             }
             if f.owned {
                 sb.append("owned ")
+            }
+            if f.scoped {
+                sb.append("#scoped ")
             }
             sb.append("fn(")
             const ps = self.child_ids(f.params)

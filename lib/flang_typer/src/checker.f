@@ -487,6 +487,8 @@ pub type Checker = struct {
     // RFC-014 lambdas: the open lambda literals, innermost last. `check_identifier` records an
     // outer-local read as a by-value capture on every crossed frame.
     lambda_frames: List(LambdaFrame)
+    // While a call checks a lambda argument: the declaration its receiver names, when a local.
+    call_receiver: NodeId?
     // Synthesized closure nominal -> its call signature/symbol. Global, not overlay-scoped: a
     // closure travels through `$F` slots into other bodies, which dispatch by the value's nominal
     // id.
@@ -811,6 +813,9 @@ type LambdaFrame = struct {
     boundary: usize
     lam_span: SourceSpan
     captures: List(CaptureRec)
+    lam: &LambdaExpr
+    // Written where an `owned fn` was expected (RFC-045).
+    owned: bool
 }
 
 pub fn deinit(self: move LambdaFrame) {
@@ -903,6 +908,7 @@ pub fn checker() Checker {
         project_origin = list(0),
         next_synth = 0u32,
         lambda_frames = list(0),
+        call_receiver = null,
         closures = dict(),
         next_lambda = 0u32,
         local_types = dict(),
@@ -2018,7 +2024,17 @@ fn resolve_tuple(self: &Checker, t: &TupleType) Ty {
     return mk_tuple(self, elems)
 }
 
-fn resolve_function(self: &Checker, f: &FunctionType) Ty {
+fn resolve_function(self: &Checker, f: &FunctionType, in_bound: bool = false) Ty {
+    if f.scoped and !in_bound {
+        push_diag_e(
+            self,
+            f.span,
+            E_OWNED_MISPLACED,
+            from_view(
+                "`#scoped` describes a bound: the callee holds the closure by value as `$F where F: #scoped fn(...)`, so a lambda written there is copied into its own storage",
+            ),
+        )
+    }
     let params: List(Ty) = list(f.params.len)
     let moves = 0usize
     for i in 0..f.params.len {
@@ -2042,7 +2058,8 @@ fn resolve_function(self: &Checker, f: &FunctionType) Ty {
             ),
         )
     }
-    return self.engine.mk_func(params, ret, moves, conv, f.owned and !f.foreign)
+    return self.engine.mk_func(params, ret, moves, conv, f.owned and !f.foreign, f.scoped
+        and in_bound)
 }
 
 // Parameter `i`'s bit in a function type's `move` mask: zero unless it is declared `move`. A `move`
@@ -5122,7 +5139,7 @@ fn lower_bound(
             subject = subject,
             kind = AtomKind.Callable,
             name = "",
-            shape = resolve_function(self, &f),
+            shape = resolve_function(self, &f, true),
             param = param,
             bound_name = if label.len > 0 { label } else { "fn" },
             owner = "",
@@ -9924,8 +9941,75 @@ fn note_capture(self: &Checker, name: String, binding: &Binding) {
             continue
         }
         let ty = self.engine.specialize(&binding.scheme)
-        fr.captures.push(CaptureRec { name = name, decl = binding.decl, ty = ty })
+        fr.captures.push(CaptureRec {
+            name = name,
+            decl = binding.decl,
+            ty = ty,
+            depth = found,
+            by_copy = false,
+        })
     }
+}
+
+// A lambda filling a `#scoped` slot (RFC-048) runs until the scope ends, which the owned lambda
+// whose parameter is the call's receiver outlives: it borrows bindings of that lambda's parameter
+// scope and top block and anything outside it, and copies those of the blocks nested in it, which
+// die while it still runs. With any other receiver it copies everything.
+fn classify_scoped(self: &Checker, captures: &List(CaptureRec), span: SourceSpan) {
+    const owner = scope_owner(self)
+    for &cap in captures {
+        cap.set_by_copy(owner match {
+            Some(boundary) => cap.depth > boundary + 1
+            None => true
+        })
+        if !cap.by_copy {
+            continue
+        }
+        const t = self.engine.resolve(cap.ty)
+        if !ty_copyable(self, t) {
+            push_diag_e(
+                self,
+                span,
+                E_COPY_CAPTURE,
+                $"`{cap.name}` is captured by copy, since it ends before the scope this closure runs in, and its type is not copyable - capture a reference taken outside the lambda",
+            )
+        } else if is_frame_bound_ty(
+            &self.engine.interner,
+            &self.nominals,
+            &self.closures,
+            &self.frame_bound,
+            t,
+        ) {
+            push_diag_e(
+                self,
+                span,
+                E_FRAME_BOUND_STORE,
+                $"`{cap.name}` is captured by copy, since it ends before the scope this closure runs in, and it borrows bindings of its own frame",
+            )
+        }
+    }
+}
+
+// The parameter-scope depth of the owned lambda whose parameter the call's receiver names.
+fn scope_owner(self: &Checker) usize? {
+    const recv = self.call_receiver match {
+        Some(r) => r
+        None => return null
+    }
+    let i = self.lambda_frames.len
+    while i > 0 {
+        i = i - 1
+        const fr = &self.lambda_frames[i]
+        if !fr.owned {
+            continue
+        }
+        for &prm in fr.lam.params {
+            if self.node_of(prm.span) == recv {
+                return Some(fr.boundary)
+            }
+        }
+    }
+    return null
 }
 
 fn captures_contain(fr: &LambdaFrame, name: String) bool {
@@ -9947,11 +10031,8 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     self.env.push_scope()
     let boundary = self.env.depth() - 1
     let caps: List(CaptureRec) = list(0)
-    self.lambda_frames.push(LambdaFrame {
-        boundary = boundary,
-        lam_span = lam.span,
-        captures = move caps,
-    })
+    self.lambda_frames.push(LambdaFrame { boundary = boundary, lam_span = lam.span, captures = move caps, lam = lam, owned = expected.is_some()
+        and expected.unwrap().owned })
 
     // Parameters: an annotation resolves; a bare name (the projector records its type as
     // `TypeExpr.Error`) mints a fresh var the surrounding context - or an instantiation's body
@@ -10009,6 +10090,9 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     let _f = self.fn_stack.pop()
     self.env.pop_scope()
     let frame = self.lambda_frames.pop().unwrap()
+    if expected.is_some() and expected.unwrap().scoped {
+        classify_scoped(self, &frame.captures, lam.span)
+    }
 
     let node = self.node_of(lam.span)
     let lid = self.next_lambda
@@ -10059,9 +10143,10 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
         fields.push(synth_field("__release", release))
     }
     for i in 0..frame.captures.len {
+        const ct = frame.captures[i].ty
         fields.push(Field {
             name = frame.captures[i].name,
-            ty = self.engine.mk_ref(frame.captures[i].ty),
+            ty = if frame.captures[i].by_copy { ct } else { self.engine.mk_ref(ct) },
             decl_span = none_span(),
             owned = false,
         })
@@ -11267,11 +11352,24 @@ fn arith_result(self: &Checker, lhs: Ty, rhs: Ty, span: SourceSpan) Ty {
 fn check_call(self: &Checker, call: &CallExpr, expected: Ty? = null) Ty {
     let deferred: List(DeferredLambda) = list(0)
     const ty = check_call_site(self, call, expected, &deferred)
+    const saved = self.call_receiver
+    self.call_receiver = receiver_decl(self, call)
     for &d in deferred {
         check_deferred_lambda(self, d, call.span)
     }
+    self.call_receiver = saved
     deferred.deinit()
     return ty
+}
+
+fn receiver_decl(self: &Checker, call: &CallExpr) NodeId? {
+    return call.callee.* match {
+        MemberAccess(ma) => ma.receiver.* match {
+            Identifier(id) => own_local_decl(self, self.node_of(id.span))
+            _ => null
+        }
+        _ => null
+    }
 }
 
 // A lambda argument without a return-type annotation (RFC-039): its arity, parameter types and
@@ -14547,6 +14645,8 @@ fn zonk_lambda_info(self: &Checker, info: &LambdaInfo) LambdaInfo {
             name = info.captures[i].name,
             decl = info.captures[i].decl,
             ty = self.engine.zonk(info.captures[i].ty),
+            depth = info.captures[i].depth,
+            by_copy = info.captures[i].by_copy,
         })
     }
     if !sig_concrete(self, &ps, ret) {
@@ -15219,7 +15319,7 @@ fn own_lambda(self: &Checker, p: &OwnPass, lam: &LambdaExpr) {
     own_collect_lent(self, &lent, params, info.unwrap().moves)
     own_collect_owned(self, &owned, params, info.unwrap().moves)
     for &cap in captures {
-        if own_is_lent(p, cap.decl) {
+        if cap.by_copy or own_is_lent(p, cap.decl) {
             lent.push(cap.decl)
         } else {
             captured.push(cap.decl)
@@ -17923,6 +18023,8 @@ type FbPass = struct {
     // An owned closure's body (RFC-045): its parameters and top-block bindings live in its frame
     // until the owner releases it, as long as what the caller lent.
     owned: bool
+    // The captures a lambda body holds by copy (RFC-048), which it reads but never writes.
+    copied: List(NodeId)
 }
 
 // A specialization's body is not checked: a value of a type parameter came from the caller, which
@@ -17936,7 +18038,14 @@ fn fb_check_body(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret
 
 // Homes only grow and targets only shrink, so the rounds reach a fixpoint; the last walk reports. A
 // binding is declared before any read of it, so only a later raise sends the walk round again.
-fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, owned: bool = false) {
+fn fb_run(
+    self: &Checker,
+    body: &BlockExpr,
+    params: FunctionParam[]?,
+    ret: Ty?,
+    owned: bool = false,
+    copied: move List(NodeId) = list(0),
+) {
     const r = ret.map { self.engine.resolve(it) }
     const returns = r.is_some() and r.unwrap() != TY_VOID and r.unwrap() != TY_NEVER
     let p = FbPass {
@@ -17948,9 +18057,11 @@ fn fb_run(self: &Checker, body: &BlockExpr, params: FunctionParam[]?, ret: Ty?, 
         report = false,
         ret_tracked = false,
         owned = owned,
+        copied = move copied,
     }
     p.ret_tracked = returns and fb_tracked(self, &p, r.unwrap())
     defer p.bindings.deinit()
+    defer p.copied.deinit()
     params match {
         Some(ps) => fb_bind_params(self, &p, ps)
         None => {}
@@ -18371,6 +18482,9 @@ fn fb_usable_target(t: FbRoot) FbRoot {
 }
 
 fn fb_assign(self: &Checker, p: &FbPass, a: &AssignmentExpr) FbHome {
+    if p.round == 0 {
+        fb_check_copy_write(self, p, a.lhs)
+    }
     const h = fb_expr(self, p, a.rhs)
     const _l = fb_expr(self, p, a.lhs)
     fb_check_store(self, p, h, fb_root(self, p, a.lhs), expr_span(a.rhs))
@@ -18382,6 +18496,28 @@ fn fb_assign(self: &Checker, p: &FbPass, a: &AssignmentExpr) FbHome {
         _ => {}
     }
     return fb_none()
+}
+
+// A closure that copies a capture keeps its own value: writing it would change nothing its creator
+// sees, so it is refused.
+fn fb_check_copy_write(self: &Checker, p: &FbPass, lhs: &Expr) {
+    if p.copied.len == 0 {
+        return
+    }
+    const root = own_chain_root(self, lhs)
+    if root.is_none() {
+        return
+    }
+    const decl = own_local_decl(self, self.node_of(root.unwrap().span))
+    if decl.is_none() or !own_list_has(&p.copied, decl.unwrap()) {
+        return
+    }
+    push_diag_e(
+        self,
+        expr_span(lhs),
+        E_COPY_CAPTURE_WRITE,
+        $"`{root.unwrap().name}` is captured by copy, since it ends before the scope this closure runs in, so the closure reads it but does not write it",
+    )
 }
 
 fn fb_if(self: &Checker, p: &FbPass, ife: &IfExpr) FbHome {
@@ -18461,6 +18597,9 @@ fn fb_lambda(self: &Checker, p: &FbPass, lam: &LambdaExpr) FbHome {
     }
     let h = fb_none()
     for &cap in info.unwrap().captures {
+        if cap.by_copy {
+            continue
+        }
         p.bindings.get(cap.decl) match {
             Some(b) => h = fb_max(h, FbHome { depth = b.depth, via = cap.name })
             None => {}
@@ -18468,7 +18607,13 @@ fn fb_lambda(self: &Checker, p: &FbPass, lam: &LambdaExpr) FbHome {
     }
     if p.round == 0 {
         const params = lam.params_at(info.unwrap().params.len)
-        fb_run(self, lam.body, Some(params), Some(info.unwrap().ret), info.unwrap().owned)
+        let copied: List(NodeId) = list(0)
+        for &cap in info.unwrap().captures {
+            if cap.by_copy {
+                copied.push(cap.decl)
+            }
+        }
+        fb_run(self, lam.body, Some(params), Some(info.unwrap().ret), info.unwrap().owned, copied)
     }
     return h
 }

@@ -582,6 +582,19 @@ fn project_function_param(self: &Projector, cst: CstNode) FunctionParam {
 
 // The identifier inside a directive's parentheses: `on` of `#it(on)`. The parser has already
 // refused any other parameter directive.
+// The name after `#`: `foreign` in `#foreign fn(...)`.
+fn directive_name(cst: CstNode) String {
+    for i in 0..cst.child_count() {
+        cst.child(i) match {
+            TokenChild(tok) => if tok.kind == TokenKind.Identifier {
+                return tok.text
+            }
+            NodeChild(_) => {}
+        }
+    }
+    return ""
+}
+
 fn directive_arg(cst: CstNode) String? {
     let after_open = false
     for i in 0..cst.child_count() {
@@ -3450,6 +3463,7 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
     let pending_move = false
     let foreign = false
     let owned = false
+    let scoped = false
     for i in 0..cst.child_count() {
         cst.child(i) match {
             TokenChild(tok) => {
@@ -3485,7 +3499,11 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
             }
             NodeChild(child) => {
                 if child.kind == NodeKind.Directive {
-                    foreign = true
+                    if directive_name(child) == "scoped" {
+                        scoped = true
+                    } else {
+                        foreign = true
+                    }
                     continue
                 }
                 if !is_type_kind(child.kind) {
@@ -3517,6 +3535,7 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
         return_type = ret_ref,
         foreign = foreign,
         owned = owned,
+        scoped = scoped,
     }
 }
 

@@ -86,6 +86,14 @@ pub type CaptureRec = struct {
     name: String
     decl: NodeId
     ty: Ty
+    // The scope the captured binding lives in, counted from the outermost.
+    depth: usize
+    // Held by value in the closure rather than by reference (RFC-048): read-only in its body.
+    by_copy: bool
+}
+
+pub fn set_by_copy(self: &CaptureRec, by_copy: bool) {
+    self.by_copy = by_copy
 }
 
 // One checked lambda literal, keyed by the LambdaExpr's node id in `InferenceResults.lambdas`.

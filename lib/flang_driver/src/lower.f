@@ -2064,7 +2064,7 @@ fn bind_closure_captures(
     for i in 0..c.captures.len {
         let cap = &c.captures[i]
         let field = bb.gep(self_val, Operand.IntConst(st.layout.offsets[first + i] as i64))
-        let addr = bb.load(IrType.Ptr, field)
+        let addr = if cap.by_copy { field } else { bb.load(IrType.Ptr, field) }
         if is_by_ref(ctx, &cap.ty) {
             env.bind_aggregate(cap.name, addr, cap.ty)
         } else {
@@ -3412,7 +3412,11 @@ fn lower_lambda(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, lam: &LambdaExpr) 
             return unlowerable_about(ctx, "unbound capture", cap.name)
         }
         let fp = bb.gep(slot, Operand.IntConst(st.layout.offsets[first + i] as i64))
-        bb.store(IrType.Ptr, found.unwrap().addr, fp)
+        if cap.by_copy {
+            bb.memcpy(fp, found.unwrap().addr, Operand.IntConst(lay_of(ctx, cap.ty).size as i64))
+        } else {
+            bb.store(IrType.Ptr, found.unwrap().addr, fp)
+        }
     }
     return slot
 }

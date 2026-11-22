@@ -770,12 +770,12 @@ fn at_owned_fn_type(self: &Parser) bool {
         and self.peek_kind(1) == TokenKind.Fn
 }
 
-// `#foreign fn` at the cursor: a C function type (RFC-037). A `#foreign fn` opening a line is the
-// next declaration.
+// `#foreign fn` or `#scoped fn` at the cursor: a C function type (RFC-037) or a closure bounded by
+// a scope (RFC-048). One opening a line is the next declaration.
 fn at_foreign_fn_type(self: &Parser) bool {
     const at = self.position + 1
     const named = at < self.tree.tokens.len and self.tree.tokens[at].kind == TokenKind.Identifier
-        and self.tree.tokens[at].text == "foreign"
+        and (self.tree.tokens[at].text == "foreign" or self.tree.tokens[at].text == "scoped")
     return named and self.peek_kind(2) == TokenKind.Fn
 }
 

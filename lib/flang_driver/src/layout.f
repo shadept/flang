@@ -679,7 +679,7 @@ fn subst_nominal(it: &TypeInterner, nn: &NNominalNode, params: VarId[], args: Ty
 fn subst_func(it: &TypeInterner, f: &NFuncNode, params: VarId[], args: Ty[]) Ty {
     let ps = subst_span(it, f.params, params, args)
     defer ps.deinit()
-    return it.func_of(&ps, f.moves, subst(it, f.ret, params, args), f.conv, f.owned)
+    return it.func_of(&ps, f.moves, subst(it, f.ret, params, args), f.conv, f.owned, f.scoped)
 }
 
 // Helpers

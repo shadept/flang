@@ -613,7 +613,9 @@ fn append_type_token(it: &TypeInterner, sb: &StringBuilder, ty: Ty, reg: &Nomina
 // A function type's token spells its kind, arity, each parameter's mode and type, and its return:
 // an owned closure, a FLang function value and a C code pointer of one signature lower differently.
 fn append_func_token(it: &TypeInterner, sb: &StringBuilder, f: &NFuncNode, reg: &NominalRegistry) {
-    sb.append(if f.owned { "ofn" } else if f.conv == FnConv.ConvC { "cfn" } else { "fn" })
+    sb.append(
+        if f.owned { "ofn" } else if f.scoped { "sfn" } else if f.conv == FnConv.ConvC { "cfn" } else { "fn" },
+    )
     sb.append(f.params.len as u64)
     for i in 0..f.params.len {
         sb.append(if moves_at(f, i) { "_mv_" } else { "_" })

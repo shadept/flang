@@ -70,6 +70,12 @@ pub const E_FRAME_BOUND_STORE: String = "E2167"
 // `owned` on a bound, or with `#foreign` (RFC-045).
 pub const E_OWNED_MISPLACED: String = "E2168"
 
+// A non-copyable value captured by a closure that copies its captures (RFC-048).
+pub const E_COPY_CAPTURE: String = "E2169"
+
+// An assignment to a capture a closure holds by copy (RFC-048).
+pub const E_COPY_CAPTURE_WRITE: String = "E2170"
+
 // A bound on a generic alias's parameter (RFC-047).
 
 // Duplicate declarations the reference rejects at their declaration site: a struct field name twice

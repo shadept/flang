@@ -3042,6 +3042,8 @@ Report the issue with sample code that reproduces the error.
 | **E2166** | Semantic Analysis | Frame-bound value returned from its frame       |
 | **E2167** | Semantic Analysis | Frame-bound value stored past what it borrows   |
 | **E2168** | Type Checking     | `owned` on a bound or with `#foreign`           |
+| **E2169** | Semantic Analysis | Non-copyable value captured by copy             |
+| **E2170** | Semantic Analysis | Write to a capture held by copy                 |
 
 ### E2115: Unsupported Pattern Form
 
@@ -4416,6 +4418,56 @@ fn run(f: $F) where F: owned fn() {}    // error[E2168]
 #### Solution
 
 Take the parameter as `owned fn(...)`, or bound it by a plain `fn(...)`.
+
+---
+
+### E2169: A Non-Copyable Value Captured by Copy
+
+**Category**: Semantic Analysis
+**Severity**: Error
+
+#### Description
+
+A lambda filling a `#scoped fn` bound copies each binding that ends before the scope the closure
+runs in (spec 7.3, RFC-048): a binding of a loop body inside an owned body, or every capture when
+the receiver is not an owned body's parameter. A non-copyable value cannot be duplicated.
+
+#### Example
+
+```flang
+for &name in names {
+    let s = from_view(name)
+    scope.launch { print(s) }    // error[E2169]: `s` is copied and an OwnedString does not copy
+}
+```
+
+#### Solution
+
+Take a reference outside the lambda and capture that, or move the value into storage the task owns.
+
+---
+
+### E2170: A Write to a Capture Held by Copy
+
+**Category**: Semantic Analysis
+**Severity**: Error
+
+#### Description
+
+A closure that copies a capture (E2169) holds its own value; writing it would change nothing the
+code that made the closure sees, so it is refused.
+
+#### Example
+
+```flang
+for i in 0..n {
+    scope.launch { i = i + 1 }    // error[E2170]
+}
+```
+
+#### Solution
+
+Keep the value in a local of the closure, or share state through a reference.
 
 ---
 

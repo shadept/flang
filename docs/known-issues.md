@@ -188,9 +188,9 @@ Owned closures type, keep their frame in the closure object, and release through
 
 Frame-bound values are checked (spec 7.3, E2166, E2167). Not yet:
 
-- **Scoped closures.** `spawn`, `launch` and `select` arms still keep the `fn` value they are given,
-  so a task started in a loop reads the loop binding's one slot. `#scoped fn` (RFC-048) fixes it and
-  needs RFC-045's owned closures first.
+- **A callable that is not a lambda written in a `#scoped` slot** (a `fn` value, a closure bound to
+  a name first) is taken as it is, so one borrowing a loop binding still reads the binding's one slot
+  once the iteration ends.
 - **A store through a reference the checker cannot trace** (a call result, a field holding a
   reference) accepts what the caller lent, so a function that stashes a `fn` parameter in long-lived
   storage is unchecked. A kind for closures of unknown lifetime would check it.

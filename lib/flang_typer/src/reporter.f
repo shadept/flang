@@ -215,6 +215,9 @@ pub fn format_with_names(
             if f.owned {
                 sb.append("owned ")
             }
+            if f.scoped {
+                sb.append("#scoped ")
+            }
             sb.append("fn(")
             for i in 0..f.params.len {
                 if i > 0 {

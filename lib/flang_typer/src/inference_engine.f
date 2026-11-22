@@ -366,8 +366,9 @@ pub fn mk_func(
     moves: usize,
     conv: FnConv,
     owned: bool = false,
+    scoped: bool = false,
 ) Ty {
-    const t = self.interner.func_of(&params, moves, ret, conv, owned)
+    const t = self.interner.func_of(&params, moves, ret, conv, owned, scoped)
     params.deinit()
     return t
 }
@@ -498,7 +499,7 @@ fn zonk_span(self: &Engine, span: ChildSpan) List(Ty) {
 fn zonk_func(self: &Engine, f: &NFuncNode) Ty {
     let ps = zonk_span(self, f.params)
     defer ps.deinit()
-    return self.interner.func_of(&ps, f.moves, self.zonk(f.ret), f.conv, f.owned)
+    return self.interner.func_of(&ps, f.moves, self.zonk(f.ret), f.conv, f.owned, f.scoped)
 }
 
 fn zonk_tuple(self: &Engine, span: ChildSpan) Ty {
