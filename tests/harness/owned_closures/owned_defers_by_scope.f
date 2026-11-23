@@ -8,7 +8,7 @@
 import std.io
 
 // An inner block's defer runs when the block ends; the top scope's run at the release, last first.
-fn run(body: owned fn()) {
+fn run(body: move $F) where F: owned fn() {
     body()
     println("called")
     body.deinit()

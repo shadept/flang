@@ -20,7 +20,6 @@ import std.string_builder
 
 import flang_core.diagnostic
 import flang_core.span
-
 import flang_parser.cst
 import flang_parser.token
 import flang_parser.trivia
@@ -763,8 +762,8 @@ fn can_start_type(self: &Parser, k: TokenKind) bool {
     }
 }
 
-// `owned fn` at the cursor: an owned closure's type (RFC-045). `owned` is contextual, as it is
-// before a field.
+// `owned fn` at the cursor: a bound filled by an owned closure (RFC-045). `owned` is contextual, as
+// it is before a field.
 fn at_owned_fn_type(self: &Parser) bool {
     return self.current_kind() == TokenKind.Identifier and self.current().text == "owned"
         and self.peek_kind(1) == TokenKind.Fn

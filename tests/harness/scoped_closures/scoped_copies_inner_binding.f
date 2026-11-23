@@ -11,7 +11,7 @@ fn snap(self: &Pad, f: move $F) i32 where F: #scoped fn() i32 {
     return r + self.base
 }
 
-fn run(body: owned fn(&Pad) i32) i32 {
+fn run(body: move $F) i32 where F: owned fn(&Pad) i32 {
     let pad: Pad = Pad { base = 0i32 }
     const r: i32 = body(&pad)
     body.deinit()

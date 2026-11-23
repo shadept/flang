@@ -5,10 +5,10 @@ fn apply(f: fn(i32) i32, x: i32) i32 {
     return f(x)
 }
 
-// An owned closure lends itself where a plain function value is expected; its owner still releases
-// it.
-fn run(body: owned fn(i32) i32) i32 {
-    const r: i32 = apply(body, 5i32)
+// An owned closure lends itself through a reference where a plain function value is expected; its
+// owner still releases it.
+fn run(body: move $F) i32 where F: owned fn(i32) i32 {
+    const r: i32 = apply(&body, 5i32)
     body.deinit()
     return r
 }

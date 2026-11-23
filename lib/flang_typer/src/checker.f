@@ -813,7 +813,7 @@ type LambdaFrame = struct {
     lam_span: SourceSpan
     captures: List(CaptureRec)
     lam: &LambdaExpr
-    // Written where an `owned fn` was expected (RFC-045).
+    // Written in an `owned` bound slot (RFC-045).
     owned: bool
 }
 
@@ -2024,6 +2024,16 @@ fn resolve_tuple(self: &Checker, t: &TupleType) Ty {
 }
 
 fn resolve_function(self: &Checker, f: &FunctionType, in_bound: bool = false) Ty {
+    if f.owned and !in_bound {
+        push_diag_e(
+            self,
+            f.span,
+            E_OWNED_MISPLACED,
+            from_view(
+                "`owned` describes a bound: the callee holds the closure by value as `body: move $F where F: owned fn(...)`, so a lambda written there keeps its frame",
+            ),
+        )
+    }
     if f.scoped and !in_bound {
         push_diag_e(
             self,
@@ -2057,8 +2067,8 @@ fn resolve_function(self: &Checker, f: &FunctionType, in_bound: bool = false) Ty
             ),
         )
     }
-    return self.engine.mk_func(params, ret, moves, conv, f.owned and !f.foreign, f.scoped
-        and in_bound)
+    const owned = f.owned and !f.foreign and in_bound
+    return self.engine.mk_func(params, ret, moves, conv, owned, f.scoped and in_bound)
 }
 
 // Parameter `i`'s bit in a function type's `move` mask: zero unless it is declared `move`. A `move`
@@ -13040,8 +13050,14 @@ fn resolve_overload(
         }
     }
 
-    // Inside a satisfaction check a refusal stands: the requirement does not resolve.
-    if bound_refused.is_some() and peel_needed(&st) and self.bound_depth == 0 {
+    // Inside a satisfaction check a refusal stands: the requirement does not resolve. A
+    // compiler-supplied function's requirement is not the caller's to meet, so its refusal stands
+    // too.
+    const named_refusal = bound_refused match {
+        Some(r) => !is_intrinsic_fn(self, candidates[r.0].id)
+        None => false
+    }
+    if named_refusal and peel_needed(&st) and self.bound_depth == 0 {
         const refused = bound_refused.unwrap()
         st[refused.0].cost = Some(ProbeCost { coercions = 0u32, penalty = 0u32, held = 0u32 })
         st[refused.0].used = refused.1
@@ -13691,6 +13707,13 @@ fn probe_candidate(
         omitted = omitted - 1
     }
     return Some(ProbeCost { coercions = cost, penalty = (omitted as u32) * 100u32, held = held })
+}
+
+fn is_intrinsic_fn(self: &Checker, fid: u32) bool {
+    return self.templates.get_ref(fid) match {
+        Some(t) => is_intrinsic_directive(t.decl.directives)
+        None => false
+    }
 }
 
 // Whether `ty` resolves to the still-open var of a pending numeric literal (`10`, `3.14` with no

@@ -2,7 +2,7 @@
 //! EXIT: 9
 
 // An owned closure's result that borrows its frame is usable until the release.
-fn run(body: owned fn() fn() i32) i32 {
+fn run(body: move $F) i32 where F: owned fn() fn() i32 {
     const g: fn() i32 = body()
     const r: i32 = g()
     body.deinit()

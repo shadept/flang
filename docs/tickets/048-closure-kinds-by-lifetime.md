@@ -105,7 +105,7 @@ parameter's type and in a bound on a parameter's type variable (`where F: #scope
 nowhere else. A lambda takes its kind from the slot it fills; a lambda is never marked.
 
 A lambda body valid in a `#scoped` slot is valid in a `fn` slot, and a `#scoped` value converts to
-`fn` by borrowing, as an `owned fn` does (RFC-045). Never the other way.
+`fn` by borrowing, as an owned closure does through `&body` (RFC-045). Never the other way.
 
 ### Loop bindings
 
@@ -329,7 +329,8 @@ const event = select {
   `fn` value.
 - `select` arms: `handler: move $F where F: #scoped fn(...)`. Arms already keep the handler by
   value.
-- `concurrent` and `select` take `owned fn` bodies (RFC-045), which the receiver rule needs.
+- `concurrent` and `select` take owned bodies (`where F: owned fn(...)`, RFC-045), which the
+  receiver rule needs.
 - The `std.iter` adapters keep their `fn` fields; their values become frame-bound.
 - The colocated tests in `list.f`, `iter.f`, `dict.f` and `set.f` mutate through a captured
   reference under a comment from RFC-014 ("Captures are by value and read-only"); they write the
@@ -380,12 +381,12 @@ Requires RFC-045's owned closures, which give `#scoped` its receiver.
 | 6 | No kind for closures of unknown lifetime until a use case needs one; the copy-everything rule lives on as the `#scoped` fallback. |
 | 7 | An explicit reference for shared state in tasks is acceptable where the receiver rule does not hold; `#scoped` removes it where it does, as Kotlin's structured concurrency bounds children by their scope. |
 
-### Taken by default, for the owner to confirm
+### Decided (2026-11-23, by the owner)
 
-1. A write to a binding after a `#scoped` closure copied it is a snapshot (C++ `[x]`): the closure
-   keeps the value it copied. Refusing it would need a second analysis.
-2. Any module may declare a `#scoped` bound; the callee's obligation is documented, as an owned
-   closure's owner's is.
+| # | Decision |
+| --- | --- |
+| 8 | A write to a binding after a `#scoped` closure copied it is a snapshot (C++ `[x]`): the closure keeps the value it copied. Refusing it would need a second analysis. |
+| 9 | Any module may declare a `#scoped` bound; the callee's obligation is documented, as an owned closure's owner's is. |
 
 ### Open
 3. RFC-099: replace its binding rules with this RFC's derived ones and keep part 1 (declared

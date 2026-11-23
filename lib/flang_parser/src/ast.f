@@ -1093,8 +1093,8 @@ pub type TupleType = struct {
 // `fn(P1, move P2) R` - function type. `return_type` is None for void. `param_names[i]` is the
 // optional `name:` before `params[i]` ("" when unnamed) and `param_moves[i]` whether it is declared
 // `move`; both always the same length as `params`. `foreign` marks `#foreign fn(...)`, one C code
-// pointer; `owned` marks `owned fn(...)`, an owned closure (RFC-045); `scoped` marks `#scoped
-// fn(...)`, a closure bounded by a scope (RFC-048).
+// pointer; `owned` marks a bound's `owned fn(...)`, filled by an owned closure (RFC-045); `scoped`
+// marks `#scoped fn(...)`, a closure bounded by a scope (RFC-048).
 pub type FunctionType = struct {
     span: SourceSpan
     params: TypeExpr[]

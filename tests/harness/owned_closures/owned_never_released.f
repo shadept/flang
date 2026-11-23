@@ -3,7 +3,7 @@
 //! EXIT: 3
 
 // An owned closure is non-copyable: one left unreleased warns like any owned value.
-fn run(body: owned fn() i32) i32 {
+fn run(body: move $F) i32 where F: owned fn() i32 {
     return body() // warning W2006
 }
 

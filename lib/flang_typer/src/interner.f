@@ -29,7 +29,6 @@ import std.string_builder
 import std.test
 
 import flang_core.span
-
 import flang_typer.type
 
 // One child window into `TypeInterner.children`.
@@ -50,7 +49,7 @@ pub type NFuncNode = struct {
     moves: usize
     ret: Ty
     conv: FnConv
-    // An owned closure (RFC-045): calls as any function value, and owns the closure it holds.
+    // A bound's `owned fn` (RFC-045): a lambda filling it keeps its frame in its closure object.
     owned: bool
     // A bound's `#scoped fn` (RFC-048): a lambda filling it copies what dies before the scope.
     scoped: bool

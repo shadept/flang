@@ -169,13 +169,13 @@ yet:
 **Status:** Open
 **Affected:** `lib/flang_typer/src/checker.f` (`check_lambda`, `collect_frame`), `lib/flang_driver/src/lower.f`
 
-Owned closures type, keep their frame in the closure object, and release through `deinit` (spec
-7.3). Not yet:
+Owned closures fill `owned` bounds, keep their frame in the closure object, and release through
+`deinit` (spec 7.3). Not yet:
 
-- **A `fn` value where an `owned fn` is expected** is refused as E2011 ("no matching overload")
-  rather than with a diagnostic that says only a lambda written there converts.
 - **The release overloads** are one `deinit` per arity; an owned closure with more parameters than
   `core.deinit` declares has no `deinit` to call.
+- **Moving an owned closure** after a call while something its body created still runs leaves
+  that inner closure pointing at the old frame. It is the owner's obligation, unchecked (SH-129).
 
 **Related tests:** `owned_closures/*.f`
 

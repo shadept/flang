@@ -67,7 +67,7 @@ pub const E_FRAME_BOUND_RETURN: String = "E2166"
 // A frame-bound value stored where it outlives a binding it borrows (RFC-048).
 pub const E_FRAME_BOUND_STORE: String = "E2167"
 
-// `owned` on a bound, or with `#foreign` (RFC-045).
+// `owned` or `#scoped` outside a bound, or `owned` with `#foreign` (RFC-045).
 pub const E_OWNED_MISPLACED: String = "E2168"
 
 // A non-copyable value captured by a closure that copies its captures (RFC-048).

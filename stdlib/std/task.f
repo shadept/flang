@@ -151,9 +151,9 @@ type LaunchSlot(F) = struct {
 
 // RootSlot holds the body of an outermost scope until the coroutine running it takes it, and then
 // its value.
-type RootSlot(R) = struct {
+type RootSlot(F, R) = struct {
     start: Start
-    body: Option(owned fn(&Scope) R)
+    body: Option(F)
     result: R
 }
 
@@ -191,20 +191,20 @@ const task_pools = TaskPools {
 // run: its locals stay alive, and its defers wait, until the scope has joined them.
 //
 // Panics if a task of the scope panicked, or if the scope can never finish.
-pub fn concurrent(#it(scope) body: owned fn(&Scope) $R) R {
+pub fn concurrent(#it(scope) body: move $F) R where F: owned fn(&Scope) $R {
     return concurrent(Start.Eager, body)
 }
 
 // Runs `body` like `concurrent(body)`, with `start` as the scope's default start mode.
-pub fn concurrent(start: Start, #it(scope) body: owned fn(&Scope) $R) R {
+pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&Scope) $R {
     if current_coroutine().is_some() {
         return run_scope(start, body)
     }
-    let root: RootSlot(R)
+    let root: RootSlot(F, R)
     root.start = start
     install(&root.body, Some(move body))
     const entry: fn(&u8) = { p: &u8 =>
-        const r = p as &RootSlot(R)
+        const r = p as &RootSlot(F, R)
         r.result = run_scope(r.start, replace(&r.body, null).unwrap())
     }
     const c = spawn(entry, &root as &u8)
@@ -449,7 +449,7 @@ type ArmArena = struct {
 //
 // Panics if the body registers no arm, if an arm registers once the race is decided, or if an arm
 // that cannot complete at once registers outside every scope.
-pub fn select(#it(on) body: owned fn(&Selector($R))) R {
+pub fn select(#it(on) body: move $F) R where F: owned fn(&Selector($R)) {
     let result: R
     let state = Select {
         arms = null,
@@ -463,7 +463,7 @@ pub fn select(#it(on) body: owned fn(&Selector($R))) R {
     let sel = Selector(R) { __select = &state, __result = &result }
     body(&sel)
     state.finish()
-    body.deinit()
+    release(body)
     release_arm_arena(state.arena)
     return move result
 }
@@ -782,13 +782,13 @@ fn free_tasks(tasks: move List(Task($T))) {
 
 // The body is released inside the scope's context, once its tasks have finished: its top-scope
 // defers run under the context its call ran in, and nothing it started still reads its frame.
-fn run_scope(start: Start, body: owned fn(&Scope) $R) R {
+fn run_scope(start: Start, body: move $F) R where F: owned fn(&Scope) $R {
     const record = acquire_scope(context.job)
     context(job = &record.job) {
         let s = Scope { __record = record, __ctx = context_address(), __start = start }
         const r = body(&s)
         wait_for_tasks(record, current_coroutine().unwrap())
-        body.deinit()
+        release(body)
         close_scope(record) match {
             0 => {}
             _ => panic("concurrent: a task panicked")

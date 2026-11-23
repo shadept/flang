@@ -11,14 +11,14 @@ relates: [RFC-005, RFC-014, RFC-028, RFC-033, RFC-037, RFC-039, RFC-099]
 
 Two features that `select` and `concurrent` need, each usable alone:
 
-1. `owned fn(P...) R` is the type of an owned closure: a lambda that keeps its frame in its closure
-   object. Its locals live until its owner releases it, so inner closures may capture them and run
-   after the lambda has returned. The owner releases it with `deinit`, which runs the defers of
-   the lambda's own scope.
+1. An owned closure is a lambda that keeps its frame in its closure object. Its locals live until
+   its owner releases it, so inner closures may capture them and run after the lambda has
+   returned. The owner holds it through a bound `where F: owned fn(P...) R` and releases it with
+   `release`, which runs the defers of the lambda's own scope.
 2. `#it(name)` on a parameter renames the parameter of an arrow-less lambda that fills it.
 
 ```flang
-pub fn select(#it(on) body: owned fn(&Selector($R))) R
+pub fn select(#it(on) body: move $F) R where F: owned fn(&Selector($R))
 
 const which = select {
     const bonus = 1234
@@ -28,6 +28,40 @@ const which = select {
 ```
 
 No `on =>`, no closing `on.wait()`, and no run-time check that the body called it.
+
+## Revision (2026-11-23): a bound, not a type
+
+The first implementation made `owned fn(P) R` a value type, as designed below. Its holes showed it
+re-implemented move semantics: a lent `owned fn` converted to `fn` and lost its release, and a frame
+borrow outlived the release. An owned closure is a callable value with move semantics, which
+FLang already has, so `owned` became a bound kind like `#scoped` (RFC-048):
+
+```flang
+pub fn concurrent(#it(scope) body: move $F) R where F: owned fn(&Scope) $R
+
+fn run_scope(start: Start, body: move $F) R where F: owned fn(&Scope) $R {
+    const r = body(&s)
+    wait_for_tasks(record, current_coroutine().unwrap())
+    release(body)
+    ...
+}
+```
+
+- No value has the type `owned fn`; `owned` outside a bound is E2168.
+- Only a lambda written in the slot satisfies the bound (E2134 otherwise). Its closure type is
+  non-copyable and has a `deinit`, so `release(body)` and W2006 work as for any owned value.
+- The closure lends itself as a reference: `&body` converts to `fn(P) R`. There is no implicit
+  conversion from the closure value.
+- The closure object moves with the value. The owner must not move it after a call while anything
+  the body created still runs, since inner closures point into its frame. Like using a borrow after
+  its owner moved, this is a reference escape in the C sense, outside what the compiler checks
+  (SH-129).
+- Storage holds the closure through a type parameter: `RootSlot(F, R)`, as `TaskSlot(T, F)`.
+
+The keyword stays: keeping the frame in the closure object moves top-scope defers to the release
+and shares one frame across calls, right for a scope body and wrong for a callback called many
+times, so the slot opts in. Where the sections below describe the type form, this revision
+replaces them.
 
 ## Motivation
 
@@ -354,4 +388,12 @@ Phases: `#it` shipped first (SH-99); owned closures are the rest.
 | 8 | The owned closure's own scope ends in its `deinit`, so the defers written in it run there; a defer in an inner block or an inner lambda runs when that scope ends, as today. |
 | 9 | A non-copyable local the body never released is W2006, as everywhere: every unintended loss of ownership warns, whether or not a fix exists yet. |
 | 10 | `#it` ships first, ahead of the rest of this RFC. |
-| 11 | In parameter position `owned` implies `move`: `body: owned fn(...)` takes ownership. A borrowing function takes a plain `fn(...)`. |
+| 11 | In parameter position `owned` implies `move`: `body: owned fn(...)` takes ownership. A borrowing function takes a plain `fn(...)`. Superseded by 12. |
+
+### Decided (2026-11-23, by the owner)
+
+| # | Decision |
+| --- | --- |
+| 12 | `owned` is a bound kind, `body: move $F where F: owned fn(...)`, not a type (see Revision). Decision 2's spelling stays, on the bound. |
+| 13 | An owned closure lends itself as `&body`. |
+| 14 | Reference escapes in the C sense, frame borrows included, are out of scope; owned closures get no stronger guarantee than `&` (SH-129). |

@@ -28,7 +28,6 @@ import std.string
 
 import flang_core.span
 import flang_parser.ast
-
 import flang_typer.node_id
 import flang_typer.type
 
@@ -113,7 +112,7 @@ pub type LambdaInfo = struct {
     conv: FnConv
     // The name `#it(name)` gives an arrow-less lambda's parameter in place of `it` (RFC-045).
     it_name: String?
-    // Written where an `owned fn` was expected: it keeps its frame until released (RFC-045).
+    // Written in an `owned` bound slot: it keeps its frame until released (RFC-045).
     owned: bool
 }
 
@@ -133,7 +132,8 @@ pub type ClosureSig = struct {
     ret: Ty
     symbol: OwnedString
     lambda_node: NodeId
-    // Built where an `owned fn` was expected (RFC-045): converts only to `owned fn`.
+    // Built in an `owned` bound slot (RFC-045): non-copyable, and converts to `fn` only through a
+    // reference.
     owned: bool
     // An owned closure's frame: which field of its struct holds each binding, inner closure object
     // and top-scope defer flag, by declaration node. Empty otherwise.

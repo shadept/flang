@@ -20,7 +20,6 @@ import std.string
 
 import flang_core.diagnostic
 import flang_core.span
-
 import flang_parser.ast
 import flang_parser.cst
 import flang_parser.token
@@ -576,8 +575,16 @@ fn project_function_param(self: &Projector, cst: CstNode) FunctionParam {
             }
         }
     }
-    return .{ span = self.span_from(cst), name = name, type_expr = self.boxed(type_expr), default_value = self.boxed_opt(default_value), is_variadic = is_variadic, is_move = is_move
-        or is_owned_fn_type(&type_expr), is_slot = is_slot, it_name = it_name }
+    return .{
+        span = self.span_from(cst),
+        name = name,
+        type_expr = self.boxed(type_expr),
+        default_value = self.boxed_opt(default_value),
+        is_variadic = is_variadic,
+        is_move = is_move,
+        is_slot = is_slot,
+        it_name = it_name,
+    }
 }
 
 // The identifier inside a directive's parentheses: `on` of `#it(on)`. The parser has already
@@ -2994,8 +3001,16 @@ fn project_lambda_expr(self: &Projector, cst: CstNode) LambdaExpr {
                 // Inside the param list - a type-node attaches to the pending identifier.
                 if is_type_kind(child.kind) and pending_active {
                     const t = self.project_type_expr(child)
-                    params.push(FunctionParam { span = pending_span, name = pending_name, type_expr = self.boxed(t), default_value = null, is_variadic = false, is_move = pending_move
-                        or is_owned_fn_type(&t), is_slot = false, it_name = null })
+                    params.push(FunctionParam {
+                        span = pending_span,
+                        name = pending_name,
+                        type_expr = self.boxed(t),
+                        default_value = null,
+                        is_variadic = false,
+                        is_move = pending_move,
+                        is_slot = false,
+                        it_name = null,
+                    })
                     pending_active = false
                     pending_move = false
                 }
@@ -3053,8 +3068,16 @@ fn project_brace_lambda(self: &Projector, cst: CstNode, trailing: bool) LambdaEx
                 }
                 if is_type_kind(child.kind) and pending_active {
                     const t = self.project_type_expr(child)
-                    params.push(FunctionParam { span = pending_span, name = pending_name, type_expr = self.boxed(t), default_value = null, is_variadic = false, is_move = pending_move
-                        or is_owned_fn_type(&t), is_slot = false, it_name = null })
+                    params.push(FunctionParam {
+                        span = pending_span,
+                        name = pending_name,
+                        type_expr = self.boxed(t),
+                        default_value = null,
+                        is_variadic = false,
+                        is_move = pending_move,
+                        is_slot = false,
+                        it_name = null,
+                    })
                     pending_active = false
                     pending_move = false
                 }
@@ -3511,7 +3534,7 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
                 }
                 if in_params {
                     const pt = self.project_type_expr(child)
-                    param_moves.push(pending_move or is_owned_fn_type(&pt))
+                    param_moves.push(pending_move)
                     params.push(pt)
                     param_names.push(pending_name)
                     pending_name = ""
@@ -3536,14 +3559,6 @@ fn project_function_signature(self: &Projector, cst: CstNode) FunctionType {
         foreign = foreign,
         owned = owned,
         scoped = scoped,
-    }
-}
-
-// In parameter position `owned` implies `move`: the parameter takes the closure over (RFC-045).
-fn is_owned_fn_type(t: &TypeExpr) bool {
-    return t.* match {
-        Function(f) => f.owned
-        _ => false
     }
 }
 

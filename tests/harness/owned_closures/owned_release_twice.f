@@ -3,7 +3,7 @@
 //! EXIT: 1
 
 // Releasing consumes the closure: a second release is a use after move.
-fn run(body: owned fn()) {
+fn run(body: move $F) where F: owned fn() {
     body.deinit()
     body.deinit() // error E2123
 }

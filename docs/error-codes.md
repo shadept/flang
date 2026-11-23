@@ -3041,7 +3041,7 @@ Report the issue with sample code that reproduces the error.
 | **E2165** | Type Checking     | Type arguments a type does not declare          |
 | **E2166** | Semantic Analysis | Frame-bound value returned from its frame       |
 | **E2167** | Semantic Analysis | Frame-bound value stored past what it borrows   |
-| **E2168** | Type Checking     | `owned` on a bound or with `#foreign`           |
+| **E2168** | Type Checking     | `owned` or `#scoped` outside a bound            |
 | **E2169** | Semantic Analysis | Non-copyable value captured by copy             |
 | **E2170** | Semantic Analysis | Write to a capture held by copy                 |
 
@@ -4398,26 +4398,37 @@ bindings that outlive the container.
 
 ---
 
-### E2168: `owned` Where It Has No Meaning
+### E2168: `owned` or `#scoped` Outside a Bound
 
 **Category**: Type Checking
 **Severity**: Error
 
 #### Description
 
-`owned fn(...)` is the type of an owned closure (RFC-045). It describes a parameter, field or
-binding, not a bound: a generic `$F` already holds the closure itself and may move it. It does not
-combine with `#foreign`, which is one C code pointer with no frame to keep.
+`owned fn(...)` (RFC-045) and `#scoped fn(...)` (RFC-048) describe a bound: the callee holds the
+closure by value as `$F` and decides how its frame lives. No parameter, field or binding has either
+type. `owned` also does not combine with `#foreign`, which is one C code pointer with no frame to
+keep.
 
 #### Example
 
 ```flang
-fn run(f: $F) where F: owned fn() {}    // error[E2168]
+fn run(body: owned fn() i32) i32 {    // error[E2168]
+    return body()
+}
 ```
 
 #### Solution
 
-Take the parameter as `owned fn(...)`, or bound it by a plain `fn(...)`.
+Hold the closure through a bound, and release it when done:
+
+```flang
+fn run(body: move $F) i32 where F: owned fn() i32 {
+    const r = body()
+    release(body)
+    return r
+}
+```
 
 ---
 

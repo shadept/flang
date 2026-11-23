@@ -36,7 +36,6 @@ pub fn is_copyable_ty(
 ) bool {
     return it.node(ty) match {
         NRef(_) => true
-        NFunc(f) => !f.owned
         NVar(v) => rigid match {
             Some(r) => r.get(v.id) ?? true
             None => true

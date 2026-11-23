@@ -839,10 +839,6 @@ fn try_coercion(self: &Engine, raw_from: Ty, raw_to: Ty) Coercion? {
             if r11.is_some() {
                 return r11
             }
-            let r13 = try_owned_to_fn(self, from, to)
-            if r13.is_some() {
-                return r13
-            }
             let r12 = try_fn_subsume(self, from, to, reg)
             if r12.is_some() {
                 return r12
@@ -880,43 +876,16 @@ fn try_closure_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
         Some(s) => s
         None => return null
     }
-    const owned = sig.owned and lent.is_none()
-    if sig.params.len != want.params.len or owned != want.owned {
+    if sig.params.len != want.params.len or sig.owned and lent.is_none() {
         return null
     }
     let ps: List(Ty) = list(sig.params.len)
     ps.push_all(sig.params.as_slice())
-    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang, owned)
+    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang)
     return Some(Coercion {
         result_ty = to,
         cost = 1u32,
         side = Some(Constraint { a = have, b = to }),
-    })
-}
-
-// An owned closure lends itself where a plain function value is expected: the same code runs, and
-// the owner keeps the duty to release it (RFC-045).
-fn try_owned_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
-    const have = self.interner.node(from) match {
-        NFunc(f) => f
-        _ => return null
-    }
-    const want = self.interner.node(to) match {
-        NFunc(f) => f
-        _ => return null
-    }
-    if !have.owned or want.owned or want.conv != FnConv.ConvFlang {
-        return null
-    }
-    let ps: List(Ty) = list(have.params.len)
-    for i in 0..have.params.len {
-        ps.push(self.interner.child_at(have.params, i))
-    }
-    const lent = self.mk_func(ps, have.ret, have.moves, FnConv.ConvFlang)
-    return Some(Coercion {
-        result_ty = to,
-        cost = 1u32,
-        side = Some(Constraint { a = lent, b = to }),
     })
 }
 
