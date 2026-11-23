@@ -32,7 +32,6 @@ import std.string_builder
 import std.test
 
 import flang_core.span
-
 import flang_typer.coercion
 import flang_typer.copyable
 import flang_typer.inference_results
@@ -854,14 +853,19 @@ fn try_coercion(self: &Engine, raw_from: Ty, raw_to: Ty) Coercion? {
     return null
 }
 
-// A capturing closure converts to a function type with its own parameter and return types
-// (RFC-037); a mode difference is left to `try_fn_subsume`.
+// A capturing closure, or a reference to one, converts to a function type with its own parameter
+// and return types (RFC-037); a mode difference is left to `try_fn_subsume`. Through a reference an
+// owned closure lends itself: its owner keeps the duty to release it (RFC-045).
 fn try_closure_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
     const table = self.closures match {
         Some(t) => t
         None => return null
     }
-    const id = self.interner.node(from) match {
+    const lent = self.interner.node(from) match {
+        NRef(inner) => Some(inner)
+        _ => null
+    }
+    const id = self.interner.node(lent ?? from) match {
         NNominal(nn) => nn.id
         _ => return null
     }
@@ -876,12 +880,13 @@ fn try_closure_to_fn(self: &Engine, from: Ty, to: Ty) Coercion? {
         Some(s) => s
         None => return null
     }
-    if sig.params.len != want.params.len or sig.owned != want.owned {
+    const owned = sig.owned and lent.is_none()
+    if sig.params.len != want.params.len or owned != want.owned {
         return null
     }
     let ps: List(Ty) = list(sig.params.len)
     ps.push_all(sig.params.as_slice())
-    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang, sig.owned)
+    const have = self.mk_func(ps, sig.ret, sig.moves, FnConv.ConvFlang, owned)
     return Some(Coercion {
         result_ty = to,
         cost = 1u32,

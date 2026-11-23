@@ -66,6 +66,9 @@ import flang_analysis.analyze
 import flang_codegen.builder
 import flang_codegen.fir
 import flang_core.span
+import flang_driver.layout
+import flang_driver.param_escape
+import flang_driver.symbol_table
 import flang_parser.ast
 import flang_parser.comptime
 import flang_parser.lexer
@@ -81,10 +84,6 @@ import flang_typer.scheme
 import flang_typer.specialization
 import flang_typer.type
 import flang_typer.well_known
-
-import flang_driver.layout
-import flang_driver.param_escape
-import flang_driver.symbol_table
 
 // Lowering context - everything the walk needs besides the block cursor and the local environment.
 // Bundled rather than threaded separately so later milestones (loop labels for M3, arm state for
@@ -3465,7 +3464,7 @@ fn lower_call(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &CallExpr) Ope
         return folded.unwrap()
     }
     if releases_owned_fn(ctx, &target.unwrap(), sig) {
-        return lower_owned_release(ctx, bb, env, call)
+        return lower_owned_release(ctx, bb, env, call, sig.params[0])
     }
     if starts_with(sym, "std__runtime__coro__context_0address") {
         return ctx.cur_ctx
@@ -4434,13 +4433,18 @@ fn well_known_ty(ctx: &LowerCtx, fqn: String) Ty? {
 }
 
 // Whether a call is the release of an owned closure: a `deinit` whose one parameter is an `owned
-// fn` (RFC-045). Its body is a placeholder; the closure knows its own release.
+// fn` or an owned closure object (RFC-045). Its body is a placeholder; the closure knows its own
+// release.
 fn releases_owned_fn(ctx: &LowerCtx, t: &ResolvedTarget, sig: &FnSig) bool {
     if sig.params.len != 1 {
         return false
     }
     const owned = tn(ctx, sig.params[0]) match {
         NFunc(f) => f.owned
+        NNominal(n) => ctx.result.closures.get_ref(n.id) match {
+            Some(c) => c.owned
+            None => false
+        }
         _ => false
     }
     if !owned {
@@ -4461,7 +4465,13 @@ fn releases_owned_fn(ctx: &LowerCtx, t: &ResolvedTarget, sig: &FnSig) bool {
 }
 
 // Calls the release entry the closure object keeps as its first field, with the object as `env`.
-fn lower_owned_release(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &CallExpr) Operand {
+fn lower_owned_release(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    call: &CallExpr,
+    self_ty: Ty,
+) Operand {
     const arg = call.callee.* match {
         MemberAccess(ma) => ma.receiver
         _ => if call.args.len == 1 {
@@ -4474,15 +4484,21 @@ fn lower_owned_release(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &Call
         }
     }
     const handle = lower_expr(ctx, bb, env, arg)
-    const obj = bb.load(IrType.Ptr, bb.gep(handle, Operand.IntConst(8)))
+    const by_value = tn(ctx, self_ty) match {
+        NNominal(_) => true
+        _ => false
+    }
+    const obj = if by_value { handle } else { bb.load(
+        IrType.Ptr,
+        bb.gep(handle, Operand.IntConst(8)),
+    ) }
     const code = bb.load(IrType.Ptr, obj)
-    const self_env = bb.load(IrType.Ptr, bb.gep(obj, Operand.IntConst(8)))
     let ptys: List(IrType) = list(2)
     ptys.push(IrType.Ptr)
     ptys.push(IrType.Ptr)
     let args: List(Operand) = list(2)
     args.push(ctx.cur_ctx)
-    args.push(self_env)
+    args.push(obj)
     bb.call_indirect_void(code, ptys, args, CallConv.Flang)
     return Operand.IntConst(0)
 }
@@ -4606,8 +4622,9 @@ fn emit_foreign_call(
     return bb.call(sym, ir_of(ctx, sig.ret), args)
 }
 
-// A capturing closure landing in a function-typed slot (RFC-037): the pair of its call body and its
-// own address, which the body reads its captures through. Null for any other value.
+// A capturing closure, or a reference to one, landing in a function-typed slot (RFC-037): the pair
+// of its call body and its address, which the body reads its captures through. Null for any other
+// value.
 fn closure_fn_value(
     ctx: &LowerCtx,
     bb: &BlockBuilder,
@@ -4623,7 +4640,11 @@ fn closure_fn_value(
     if !to_fn {
         return null
     }
-    const cid = tn(ctx, src) match {
+    const pointee = tn(ctx, src) match {
+        NRef(inner) => inner
+        _ => src
+    }
+    const cid = tn(ctx, pointee) match {
         NNominal(nn) => nn.id
         _ => return null
     }

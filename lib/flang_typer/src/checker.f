@@ -44,7 +44,6 @@ import flang_parser.cst
 import flang_parser.lexer
 import flang_parser.parser
 import flang_parser.projector
-
 import flang_typer.env
 import flang_typer.error_codes
 import flang_typer.fqn_map
@@ -5118,20 +5117,6 @@ fn lower_bound(
         )
         return
     }
-    const owned_bound = te.* match {
-        Function(f) => f.owned
-        _ => false
-    }
-    if owned_bound {
-        push_diag_e(
-            self,
-            span,
-            E_OWNED_MISPLACED,
-            from_view(
-                "`owned` is not a bound: a generic `$F` holds the closure itself and may move it - take `owned fn(...)` as the parameter's type",
-            ),
-        )
-    }
     te.* match {
         Named(n) => lower_named_bound(self, subject, &n, param, label, span, out, members, depth)
         Function(f) => out.push(BoundAtom {
@@ -6116,11 +6101,19 @@ fn returns_exactly(self: &Checker, pick: move OverloadPick?, ret: Ty) Verdict {
 }
 
 // A callable bound holds for a function value, a closure, or a nominal with an `op_call` taking the
-// bound's arguments.
+// bound's arguments. An `owned` bound holds only for a lambda that keeps its frame in its closure.
 fn callable_verdict(self: &Checker, callee: Ty, shape: Ty, span: SourceSpan) Verdict {
     const want = ty_node(self, self.engine.resolve(shape)) match {
         NFunc(x) => x
         _ => return Verdict.Fails
+    }
+    const closure = closure_of(self, callee)
+    if want.owned {
+        return if closure.is_some() and closure.unwrap().owned {
+            closure_fits(self, closure.unwrap(), &want)
+        } else {
+            Verdict.Fails
+        }
     }
     const direct = ty_node(self, callee) match {
         NFunc(have) => Some(have)
@@ -6129,7 +6122,6 @@ fn callable_verdict(self: &Checker, callee: Ty, shape: Ty, span: SourceSpan) Ver
     if direct.is_some() {
         return callable_fits(self, &direct.unwrap(), &want)
     }
-    const closure = closure_of(self, callee)
     if closure.is_some() {
         return closure_fits(self, closure.unwrap(), &want)
     }
@@ -10140,7 +10132,12 @@ fn check_lambda(self: &Checker, lam: &LambdaExpr, arity: usize = 1, expected: NF
     let slots: List(FrameSlot) = list(0)
     if owned {
         const release = self.engine.mk_func(list(0), TY_VOID, 0usize, FnConv.ConvFlang)
-        fields.push(synth_field("__release", release))
+        fields.push(Field {
+            name = "__release",
+            ty = release,
+            decl_span = none_span(),
+            owned = true,
+        })
     }
     for i in 0..frame.captures.len {
         const ct = frame.captures[i].ty
@@ -16636,7 +16633,9 @@ fn own_call(self: &Checker, p: &OwnPass, c: &CallExpr) {
                 own_expr(self, p, c.callee, OwnSlot.Read)
             }
         }
-        Identifier(_) => {}
+        Identifier(id) => {
+            const _moved = own_ident_moved(self, p, &id)
+        }
         _ => own_expr(self, p, c.callee, OwnSlot.Read)
     }
     let i = callee.shift
