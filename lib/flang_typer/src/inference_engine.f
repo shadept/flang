@@ -32,6 +32,7 @@ import std.string_builder
 import std.test
 
 import flang_core.span
+
 import flang_typer.coercion
 import flang_typer.copyable
 import flang_typer.inference_results

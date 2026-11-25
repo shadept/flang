@@ -47,7 +47,10 @@ fn run_scope(start: Start, body: move $F) R where F: owned fn(&Scope) $R {
 }
 ```
 
-- No value has the type `owned fn`; `owned` outside a bound is E2168.
+- No value has the type `owned fn`; `owned` outside a bound is E2168. As a parameter's whole type
+  it is shorthand for the bound: `body: owned fn(&Scope) $R` is `body: move $F where F: owned
+  fn(&Scope) $R`, the type parameter unnamed, and `#scoped` likewise. A parameter held under
+  either bound is declared `move` (E2168).
 - Only a lambda written in the slot satisfies the bound (E2134 otherwise). Its closure type is
   non-copyable and has a `deinit`, so `release(body)` and W2006 work as for any owned value.
 - The closure lends itself as a reference: `&body` converts to `fn(P) R`. There is no implicit
@@ -397,3 +400,9 @@ Phases: `#it` shipped first (SH-99); owned closures are the rest.
 | 12 | `owned` is a bound kind, `body: move $F where F: owned fn(...)`, not a type (see Revision). Decision 2's spelling stays, on the bound. |
 | 13 | An owned closure lends itself as `&body`. |
 | 14 | Reference escapes in the C sense, frame borrows included, are out of scope; owned closures get no stronger guarantee than `&` (SH-129). |
+
+### Decided (2026-11-24, by the owner)
+
+| # | Decision |
+| --- | --- |
+| 15 | `owned` implies `move`. As a parameter's whole type, `owned fn(...)` and `#scoped fn(...)` are shorthand for a `move` parameter of an unnamed type parameter under that bound; diagnostics show it as its bound. A parameter held under either bound without `move` is E2168. |

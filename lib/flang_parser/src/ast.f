@@ -1106,6 +1106,15 @@ pub type FunctionType = struct {
     scoped: bool
 }
 
+// Whether a type is `owned fn(...)` or `#scoped fn(...)`: as a parameter's whole type it stands for
+// a `move` parameter of a type parameter under that bound (RFC-045, RFC-048).
+pub fn is_bound_kind_fn(t: &TypeExpr) bool {
+    return t.* match {
+        Function(f) => f.owned or f.scoped
+        _ => false
+    }
+}
+
 // `struct { field: T, ... }`. Same node whether named (RHS of a `TypeDecl`) or anonymous in
 // argument position. `generics` are the name's parameters (`type Pair(T) = struct { ... }`); empty
 // when anonymous.

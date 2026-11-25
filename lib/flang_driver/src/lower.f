@@ -66,9 +66,6 @@ import flang_analysis.analyze
 import flang_codegen.builder
 import flang_codegen.fir
 import flang_core.span
-import flang_driver.layout
-import flang_driver.param_escape
-import flang_driver.symbol_table
 import flang_parser.ast
 import flang_parser.comptime
 import flang_parser.lexer
@@ -84,6 +81,10 @@ import flang_typer.scheme
 import flang_typer.specialization
 import flang_typer.type
 import flang_typer.well_known
+
+import flang_driver.layout
+import flang_driver.param_escape
+import flang_driver.symbol_table
 
 // Lowering context - everything the walk needs besides the block cursor and the local environment.
 // Bundled rather than threaded separately so later milestones (loop labels for M3, arm state for

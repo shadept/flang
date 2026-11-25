@@ -20,6 +20,7 @@ import std.string
 
 import flang_core.diagnostic
 import flang_core.span
+
 import flang_parser.ast
 import flang_parser.cst
 import flang_parser.token
@@ -575,13 +576,14 @@ fn project_function_param(self: &Projector, cst: CstNode) FunctionParam {
             }
         }
     }
+    const takes = is_move or is_bound_kind_fn(&type_expr)
     return .{
         span = self.span_from(cst),
         name = name,
         type_expr = self.boxed(type_expr),
         default_value = self.boxed_opt(default_value),
         is_variadic = is_variadic,
-        is_move = is_move,
+        is_move = takes,
         is_slot = is_slot,
         it_name = it_name,
     }

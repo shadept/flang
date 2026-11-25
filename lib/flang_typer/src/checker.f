@@ -44,6 +44,7 @@ import flang_parser.cst
 import flang_parser.lexer
 import flang_parser.parser
 import flang_parser.projector
+
 import flang_typer.env
 import flang_typer.error_codes
 import flang_typer.fqn_map
@@ -1231,7 +1232,8 @@ pub fn deinit(self: move Checker) {
 
 pub fn resolve_type_expr(self: &Checker, te: &TypeExpr) Ty {
     // A contract stands for a type parameter at a parameter's type, behind `&` and `[]` (RFC-035);
-    // inside any other type it would need a value of the contract.
+    // inside any other type it would need a value of the contract. An `owned` or `#scoped` function
+    // type does only as the parameter's whole type.
     const sugar = self.sugar_ok
     const passes = te.* match {
         Named(_) => true
@@ -1239,6 +1241,7 @@ pub fn resolve_type_expr(self: &Checker, te: &TypeExpr) Ty {
         Slice(_) => true
         Contract(_) => true
         Combined(_) => true
+        Function(_) => is_bound_kind_fn(te) and self.type_depth == 0
         _ => false
     }
     self.sugar_ok = sugar and passes
@@ -1302,7 +1305,9 @@ fn resolve_type_node(self: &Checker, te: &TypeExpr) Ty {
         Array(a) => resolve_array(self, &a)
         Slice(s) => resolve_slice(self, &s)
         Tuple(t) => resolve_tuple(self, &t)
-        Function(f) => resolve_function(self, &f)
+        Function(f) => if self.sugar_ok { bound_kind_param(self, te, f.span) } else {
+            resolve_function(self, &f)
+        }
         GenericBind(g) => resolve_generic_bind(self, &g)
         AnonStruct(a) => resolve_anon_struct_type(self, &a, te)
         Contract(c) => contract_param(self, te, "contract", c.span)
@@ -1366,6 +1371,21 @@ fn contract_param(self: &Checker, te: &TypeExpr, label: String, span: SourceSpan
     }
     members.deinit()
     self.sugar_ok = true
+    return v
+}
+
+// `body: owned fn(&Scope) $R` is `body: move $F where F: owned fn(&Scope) $R`, and likewise for
+// `#scoped`. Diagnostics show the parameter as its bound.
+fn bound_kind_param(self: &Checker, te: &TypeExpr, span: SourceSpan) Ty {
+    const before = self.sig_sugar.len
+    const v = contract_param(self, te, "fn", span)
+    if self.sig_sugar.len == before {
+        return v
+    }
+    ty_node(self, v) match {
+        NVar(tv) => self.tp_names.set(tv.id, carried_label(self, &self.sig_sugar[before]))
+        _ => {}
+    }
     return v
 }
 
@@ -2095,6 +2115,30 @@ fn check_slot_param(self: &Checker, p: &FunctionParam) {
             "`&move` parameters are declared in the core library only - `core.slice`'s `swap` and `replace` are how a value leaves a slot its caller keeps",
         ),
     )
+}
+
+// A parameter whose type parameter is bounded `owned fn` or `#scoped fn` is held by value, so it is
+// declared `move`.
+fn check_bound_kind_move(self: &Checker, fd: &FunctionDecl, p: &FunctionParam) {
+    if p.is_move {
+        return
+    }
+    const name = p.type_expr.* match {
+        GenericBind(g) => g.name
+        Named(n) => n.name
+        _ => return
+    }
+    for &b in fd.bounds {
+        if b.param == name and b.path.len == 0 and is_bound_kind_fn(b.bound) {
+            push_diag_e(
+                self,
+                p.span,
+                E_OWNED_MISPLACED,
+                $"`{p.name}` is held by value under an `owned` or `#scoped` bound: declare it `move`",
+            )
+            return
+        }
+    }
 }
 
 // Whether the module being checked is part of the core library.
@@ -3817,6 +3861,7 @@ fn register_function_sig(self: &Checker, fd: &FunctionDecl) {
         const pt = param_ty(self, p)
         self.sugar_ok = false
         check_slot_param(self, p)
+        check_bound_kind_move(self, fd, p)
         moves = moves | move_bit_of(self, params.len, p.is_move, pt, p.span)
         // A default value is checked against its parameter HERE, at the declaration, so the
         // diagnostic names the parameter (E2070) rather than surfacing at some unrelated call site.
@@ -7155,7 +7200,7 @@ fn bind_rigid_params(self: &Checker, fid: u32) {
             continue
         }
         const r = self.engine.fresh_rigid(copyable_in_bounds(self, fid, vid))
-        rigid_var_name(self, r, display_tp_name(self, tp.name))
+        rigid_var_name(self, r, self.tp_names.get(vid) ?? display_tp_name(self, tp.name))
         rigid.set(vid, r)
         ty_node(self, r) match {
             NVar(rv) => self.rigid_tvars.set(rv.id, vid)

@@ -3041,7 +3041,7 @@ Report the issue with sample code that reproduces the error.
 | **E2165** | Type Checking     | Type arguments a type does not declare          |
 | **E2166** | Semantic Analysis | Frame-bound value returned from its frame       |
 | **E2167** | Semantic Analysis | Frame-bound value stored past what it borrows   |
-| **E2168** | Type Checking     | `owned` or `#scoped` outside a bound            |
+| **E2168** | Type Checking     | `owned` or `#scoped` outside a bound or `move`  |
 | **E2169** | Semantic Analysis | Non-copyable value captured by copy             |
 | **E2170** | Semantic Analysis | Write to a capture held by copy                 |
 
@@ -4406,24 +4406,30 @@ bindings that outlive the container.
 #### Description
 
 `owned fn(...)` (RFC-045) and `#scoped fn(...)` (RFC-048) describe a bound: the callee holds the
-closure by value as `$F` and decides how its frame lives. No parameter, field or binding has either
-type. `owned` also does not combine with `#foreign`, which is one C code pointer with no frame to
-keep.
+closure by value as `move $F` and decides how its frame lives. As a parameter's whole type either
+stands for such a type parameter (`body: owned fn() i32` is `body: move $F where F: owned fn()
+i32`); no field, binding or nested type has either type. A parameter whose type parameter carries
+either bound is declared `move`. `owned` also does not combine with `#foreign`, which is one C code
+pointer with no frame to keep.
 
 #### Example
 
 ```flang
-fn run(body: owned fn() i32) i32 {    // error[E2168]
+type Holder = struct {
+    f: owned fn() i32                 // error[E2168]
+}
+
+fn run(body: $F) i32 where F: owned fn() i32 {    // error[E2168]: declare it `move`
     return body()
 }
 ```
 
 #### Solution
 
-Hold the closure through a bound, and release it when done:
+Hold the closure through a parameter, and release it when done:
 
 ```flang
-fn run(body: move $F) i32 where F: owned fn() i32 {
+fn run(body: owned fn() i32) i32 {
     const r = body()
     release(body)
     return r

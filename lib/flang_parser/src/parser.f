@@ -20,6 +20,7 @@ import std.string_builder
 
 import flang_core.diagnostic
 import flang_core.span
+
 import flang_parser.cst
 import flang_parser.token
 import flang_parser.trivia

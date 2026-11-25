@@ -29,6 +29,7 @@ import std.string_builder
 import std.test
 
 import flang_core.span
+
 import flang_typer.type
 
 // One child window into `TypeInterner.children`.
