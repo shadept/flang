@@ -789,13 +789,13 @@ The original Phase 0 (wait for self-host) is met. Each phase lands with harness 
 | D11 | Awaiting with no `concurrent` scope open (plain `main`) panics. |
 | D12 | A task body runs under its scope's context link (RFC-038 §Semantics 4) through one stdlib-only intrinsic that yields the current context's address as a raw pointer; the C runtime calls the body with it. E2149 is unchanged for user code. |
 | D9a | `select` (2026-11-15) is a scope whose parameter registers arms: `select { on => on(ch.recv()) { v => Event.Got(v) }; on(stop.recv()) { _ => Event.Stop } }`. Arms may mix operation kinds; only the first ready operation completes, a losing send's value is released, and `select` returns the winning arm's value. Arms are values, never `break` or `return` from the enclosing function, until those are shown safe across suspension. A match-like form may come later as sugar. Channel operations stay lazy so `select` can hold them unperformed; `try_send` and `try_recv` are the eager forms. |
+| D6 | (2026-11-24) §3.8 (b): each task runs with `temp_allocator` bound to an arena of its own, freed with the task (launched: when it finishes; spawned: when awaited), and overwritten on reset outside release builds. `allocator` is inherited unchanged, so a scope's result never points into a freed arena. A separate task-lifetime field waits for code that needs scratch outliving a nested `temp_allocator` rebind. The task's slot and record are freed at the same moment, so a long-lived scope holds memory for its live tasks only. |
 
 ### Open
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D5b | Fail-fast scopes | a child returning `Err` from a `Result` body cancels the scope; or an explicit `s.fail()`; or both | revisit when a use needs it |
-| D6 | Allocators in parallel children | §3.8 (a), (b), (c) | (a), with (b) for `temp_allocator` |
 | D7 | Detached work | (a) none in v1; (b) `detach(arg: move A, body: fn(move A))` with a no-capture rule; (c) wait for owning closures | (a) |
 | D8 | Dispatchers and blocking | `blocking { }` offload, `#foreign_blocking`, a context field naming the executor, or nothing in v1 | `blocking { }` in Phase 5; executor choice later |
 | D9 | Composition surface (rest) | an `Awaitable` contract; `for v in ch`; `with_timeout` returning `T?` or `Result(T, Timeout)` | `select` decided as D9a. `race` (first to finish wins, the rest are cancelled) and `any` (first success wins) are library helpers over `select` and a scope, not primitives, each in two forms: over functions it spawns itself, and over tasks the caller already spawned, such as a list built from data. The rest with Phase 4. |

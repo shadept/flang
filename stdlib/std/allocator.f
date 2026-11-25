@@ -689,6 +689,18 @@ pub fn reset(state: &ArenaAllocator) {
     state.current_page = page_of(&state.first)
 }
 
+// Overwrites every byte handed out with `byte`, then empties the pages as `reset` does: a reference
+// that outlived the reset reads the pattern rather than stale data.
+pub fn reset_filled(state: &ArenaAllocator, byte: u8) {
+    let page = page_of(&state.first)
+    while page.is_some() {
+        const p = page.unwrap()
+        fill(slice_from_raw_parts(page_data(p), p.offset), byte)
+        page = page_of(&p.next)
+    }
+    reset(state)
+}
+
 pub fn allocator(state: &ArenaAllocator) Allocator {
     return Allocator { impl = state as &u8, vtable = &arena_allocator_vtable }
 }
@@ -698,6 +710,18 @@ test "a null allocator reference is the global allocator" {
     const buf = none.alloc(16, 8)
     assert_true(buf.is_some(), "allocates through the global")
     none.dealloc(buf.unwrap())
+}
+
+test "a filled reset overwrites what the arena handed out" {
+    let arena = arena_allocator(context.allocator, 64)
+    let a = arena.allocator()
+    const block = a.alloc(16, 8).unwrap()
+    const p = block.ptr
+    p.* = 7u8
+    leak(block)
+    arena.reset_filled(0xA5u8)
+    assert_eq(p.*, 0xA5u8, "the pattern replaced the data")
+    arena.deinit()
 }
 
 test "an arena reuses the pages a reset kept, and frees them all" {

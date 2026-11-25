@@ -17,6 +17,12 @@
 // or by suspending, as `yield_now` and channel operations do. Nothing interrupts a task, so it
 // returns normally and its deferred calls run.
 //
+// Each task runs with `context.temp_allocator` bound to an arena of its own, emptied when the task
+// is freed: a launched task when it finishes, a spawned one when it is awaited, or when its scope
+// ends if it never is. Nothing allocated there may outlive the task. In builds other than release
+// the arena is overwritten when emptied, so a value that escaped reads garbage rather than stale
+// data.
+//
 // A task's function may refer to locals of the body that started it. Therefore:
 //
 //   - A scope's body must not return while a task it started is still running. Await or join
@@ -111,13 +117,19 @@ type TaskRecord = struct {
     // Calls the task's function and stores its result in the slot.
     entry: fn(&u8)
     slot: &u8
+    // Holds the slot and serves as the task's `temp_allocator`; released with the record.
+    arena: &PooledArena
+    // Whether a `Task` handle names the record: it is then freed when awaited, not when it
+    // finishes.
+    handle: bool
     // The context link the task runs under.
     ctx: &u8
-    // The next record in the scope's task list while in use, or in the free list.
+    // The neighbours in the scope's task list while in use; `next` links the free list.
+    prev: u32
     next: u32
 }
 
-// ScopeRecord is the runtime's record of one open scope. Its arena is kept across uses.
+// ScopeRecord is the runtime's record of one open scope.
 type ScopeRecord = struct {
     job: Job
     // The number of started tasks that have not finished.
@@ -128,8 +140,6 @@ type ScopeRecord = struct {
     panicked: bool
     // The first record of the scope's task list.
     tasks: u32
-    // Holds the scope's task slots; reset when the scope closes.
-    arena: ArenaAllocator
     // The coroutine running the scope's body.
     opener: &Coroutine?
     // The next scope in the list of open scopes.
@@ -137,15 +147,18 @@ type ScopeRecord = struct {
     next_free: &ScopeRecord?
 }
 
-// TaskSlot holds a spawned task's job and function and, once it has run, its result.
+// TaskSlot holds a spawned task's job and function and, once it has run, its result. `temp` is the
+// allocator over the task's own arena, which holds the slot.
 type TaskSlot(T, F) = struct {
     job: Job
+    temp: Allocator
     body: F
     result: T
 }
 
-// LaunchSlot holds a launched task's function.
+// LaunchSlot holds a launched task's function and the allocator over its arena.
 type LaunchSlot(F) = struct {
+    temp: Allocator
     body: F
 }
 
@@ -167,12 +180,14 @@ type TaskPools = struct {
     free_scope: &ScopeRecord?
     // Every open scope, so that a cancellation can reach the coroutines waiting in them.
     open_scopes: &ScopeRecord?
-    free_arenas: &ArmArena?
+    free_arenas: &PooledArena?
     // The allocator the pools grow from, or null for the heap allocator.
     allocator: &Allocator?
 }
 
 const NO_TASK: u32 = 4294967295
+
+const FREED_FILL: u8 = 0xA5u8
 
 const task_pools = TaskPools {
     tasks = null,
@@ -232,14 +247,16 @@ pub fn spawn(self: &Scope, body: move $F) Task($T) where F: #scoped fn() T {
 // happens before the scope ends.
 pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scoped fn() T {
     const entry: fn(&u8) = { p: &u8 => run_spawned(p as &TaskSlot(T, F)) }
+    const arena = acquire_arena()
     const slot = arena_slot(
-        &self.__record.arena,
+        &arena.arena,
         size_of(TaskSlot(T, F)),
         align_of(TaskSlot(T, F)),
     ) as &TaskSlot(T, F)
     slot.job = Job { parent = Some(&self.__record.job), cancelled = false }
+    slot.temp = allocator(&arena.arena)
     slot.body = move body
-    const i = add_task(self, &slot.job, entry, slot as &u8)
+    const i = add_task(self, &slot.job, entry, slot as &u8, arena, true)
     const gen = task_record(i).gen
     start match {
         Eager => start_task(i)
@@ -252,24 +269,28 @@ pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scope
 // the scope's default start mode; `join` waits for it.
 pub fn launch(self: &Scope, body: move $F) where F: #scoped fn() {
     const entry: fn(&u8) = { p: &u8 => run_launched(p as &LaunchSlot(F)) }
+    const arena = acquire_arena()
     const slot = arena_slot(
-        &self.__record.arena,
+        &arena.arena,
         size_of(LaunchSlot(F)),
         align_of(LaunchSlot(F)),
     ) as &LaunchSlot(F)
+    slot.temp = allocator(&arena.arena)
     slot.body = move body
-    start_task(add_task(self, &self.__record.job, entry, slot as &u8))
+    start_task(add_task(self, &self.__record.job, entry, slot as &u8, arena, false))
 }
 
 // The task slot holds its function by value, copied out of the frame that wrote it (RFC-048).
 fn run_spawned(slot: &TaskSlot($T, $F)) where F: fn() T {
-    context(job = &slot.job) {
+    context(job = &slot.job, temp_allocator = &slot.temp) {
         slot.result = slot.body()
     }
 }
 
 fn run_launched(slot: &LaunchSlot($F)) where F: fn() {
-    slot.body()
+    context(temp_allocator = &slot.temp) {
+        slot.body()
+    }
 }
 
 // Starts a lazy task. Does nothing if the task has already started.
@@ -297,6 +318,7 @@ pub fn await(self: move Task($T)) T {
         _ => panic("await: the task panicked")
     }
     const r = move self.__result.*
+    free_task(self.__index)
     leak(self)
     return r
 }
@@ -428,13 +450,14 @@ type Select = struct {
     waited: bool
     // Whether the winner won by the scope's cancellation.
     cancelled: bool
-    arena: &ArmArena
+    arena: &PooledArena
 }
 
-// ArmArena holds a select's arm records. Arenas are reused across selects.
-type ArmArena = struct {
+// PooledArena is an arena the pools keep for reuse: a select's arm records, or a task's slot and
+// temporary allocations.
+type PooledArena = struct {
     arena: ArenaAllocator
-    next: &ArmArena?
+    next: &PooledArena?
 }
 
 // Runs `body`, which registers arms with `on(op) { ... }`, and returns the value the handler of the
@@ -458,13 +481,13 @@ pub fn select(#it(on) body: move $F) R where F: owned fn(&Selector($R)) {
         decided = false,
         waited = false,
         cancelled = false,
-        arena = acquire_arm_arena(),
+        arena = acquire_arena(),
     }
     let sel = Selector(R) { __select = &state, __result = &result }
     body(&sel)
     state.finish()
     release(body)
-    release_arm_arena(state.arena)
+    release_arena(state.arena)
     return move result
 }
 
@@ -655,7 +678,7 @@ fn finish(self: &Arm) {
     self.__ops.finish(self.__record, self.__select.cancelled)
 }
 
-fn acquire_arm_arena() &ArmArena {
+fn acquire_arena() &PooledArena {
     return task_pools.free_arenas match {
         Some(a) => {
             task_pools.free_arenas = a.next
@@ -663,13 +686,19 @@ fn acquire_arm_arena() &ArmArena {
         }
         None => box(
             pools_allocator(),
-            ArmArena { arena = arena_allocator(pools_allocator()), next = null },
+            PooledArena { arena = arena_allocator(pools_allocator()), next = null },
         )
     }
 }
 
-fn release_arm_arena(a: &ArmArena) {
-    reset(&a.arena)
+// In builds other than release, what the arena handed out is overwritten, so a value that escaped
+// its task or select reads the pattern.
+fn release_arena(a: &PooledArena) {
+    #if runtime.release {
+        reset(&a.arena)
+    } else {
+        reset_filled(&a.arena, FREED_FILL)
+    }
     a.next = task_pools.free_arenas
     task_pools.free_arenas = Some(a)
 }
@@ -849,7 +878,14 @@ fn release_task(i: u32) {
     task_pools.free_task = i
 }
 
-fn add_task(scope: &Scope, job: &Job, entry: fn(&u8), slot: &u8) u32 {
+fn add_task(
+    scope: &Scope,
+    job: &Job,
+    entry: fn(&u8),
+    slot: &u8,
+    arena: &PooledArena,
+    handle: bool,
+) u32 {
     const i = acquire_task()
     const r = task_record(i)
     r.status = TaskStatus.Lazy
@@ -860,10 +896,31 @@ fn add_task(scope: &Scope, job: &Job, entry: fn(&u8), slot: &u8) u32 {
     r.awaiter = null
     r.entry = entry
     r.slot = slot
+    r.arena = arena
+    r.handle = handle
     r.ctx = scope.__ctx
+    r.prev = NO_TASK
     r.next = scope.__record.tasks
+    if r.next != NO_TASK {
+        task_record(r.next).prev = i
+    }
     scope.__record.tasks = i
     return i
+}
+
+// Takes a finished task out of its scope and gives its arena and record back to the pools.
+fn free_task(i: u32) {
+    const r = task_record(i)
+    if r.prev == NO_TASK {
+        r.scope.unwrap().tasks = r.next
+    } else {
+        task_record(r.prev).next = r.next
+    }
+    if r.next != NO_TASK {
+        task_record(r.next).prev = r.prev
+    }
+    release_arena(r.arena)
+    release_task(i)
 }
 
 fn start_task(i: u32) {
@@ -898,6 +955,9 @@ fn task_done(c: &Coroutine) {
     r.awaiter match {
         Some(a) => a.wake()
         None => {}
+    }
+    if !r.handle {
+        free_task(c.tag as u32)
     }
 }
 
@@ -1022,7 +1082,6 @@ fn acquire_scope(parent: &Job) &ScopeRecord {
                 joiner = null,
                 panicked = false,
                 tasks = NO_TASK,
-                arena = arena_allocator(pools_allocator()),
                 opener = null,
                 next_open = null,
                 next_free = null,
@@ -1050,16 +1109,9 @@ fn close_scope(s: &ScopeRecord) i32 {
         return 1
     }
     const panicked = s.panicked
-    let i = s.tasks
-    loop {
-        if i == NO_TASK {
-            break
-        }
-        const next = task_record(i).next
-        release_task(i)
-        i = next
+    while s.tasks != NO_TASK {
+        free_task(s.tasks)
     }
-    reset(&s.arena)
     remove_open_scope(s)
     s.opener = null
     s.next_free = task_pools.free_scope
@@ -1136,6 +1188,64 @@ test "a repeated scope allocates nothing once the pools are warm" {
     let _again = __task_test_launch_many(100)
     task_pools.allocator = null
     assert_eq(counter.allocs + counter.reallocs, 0, "no allocation through the pools")
+}
+
+fn __task_test_launch_waves(waves: usize) {
+    concurrent {
+        for _w in 0..waves {
+            for _i in 0usize..4usize {
+                scope.launch { __task_test_noop() }
+            }
+            scope.join()
+        }
+    }
+}
+
+fn __task_test_spawn_waves(waves: usize) i32 {
+    return concurrent {
+        let sum = 0
+        for _w in 0..waves {
+            const t = scope.spawn { __task_test_add(1, 1) }
+            sum = sum + t.await()
+        }
+        sum
+    }
+}
+
+test "a scope that keeps launching tasks reuses their records" {
+    const before = task_pools.len
+    __task_test_launch_waves(1000)
+    assert_true(
+        task_pools.len - before <= 4,
+        "records grow with live tasks, not with tasks started",
+    )
+}
+
+test "a scope that keeps awaiting spawned tasks reuses their records" {
+    const before = task_pools.len
+    assert_eq(__task_test_spawn_waves(1000), 2000, "every result arrived")
+    assert_true(task_pools.len - before <= 1, "an awaited task gives its record back")
+}
+
+fn __task_test_temp(seen: &&u8, outer: &Allocator, same: &bool) {
+    same.* = (context.temp_allocator as usize) == (outer as usize)
+    const block = context.temp_allocator.alloc(8, 8).unwrap()
+    block.ptr.* = 7u8
+    seen.* = block.ptr
+    leak(block)
+}
+
+test "a task allocates from its own temp arena, emptied when it ends" {
+    let seen = 0usize as &u8
+    let same = true
+    const outer = context.temp_allocator
+    concurrent {
+        scope.launch { __task_test_temp(&seen, outer, &same) }
+    }
+    assert_true(!same, "the task's temp allocator is its own")
+    #if !runtime.release {
+        assert_eq(seen.*, FREED_FILL, "the arena was overwritten when the task ended")
+    }
 }
 
 fn __task_test_after(rounds: i32, v: i32) i32 {
