@@ -30,7 +30,7 @@ You own and maintain these docs. They are the source of truth for the project. W
 
 All FLang work is tracked in Linear, team Shade (`SH`), label `flang`. Linear is the source of truth for what is open and who acts next; the repo is the source of truth for designs and specs. See `docs/agents/issue-tracker.md`.
 
-- Before starting, find the Linear issue for the task (or create one) and move it to In Progress. Put its id in the branch name or PR title. If no Linear tools are available in your session, say so once and carry on; don't invent ids.
+- Before starting, find the Linear issue for the task (or create one) and move it to In Progress. Work on the checked-out branch, never a per-issue branch; put the id in each commit message (`(SH-12)`). If no Linear tools are available in your session, say so once and carry on; don't invent ids.
 - When choosing work yourself, pick up only issues labeled `agent-ready` or assigned to you. Never start an issue that is blocked by an open one.
 - If you need an answer from the owner, add `needs-info`, remove `agent-ready`, and ask in an issue comment.
 - New bugs and follow-up work become new Linear issues, not TODO comments or new `docs/known-issues.md` entries.

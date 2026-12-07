@@ -44,8 +44,7 @@ it was replaced before it shipped.
 - **Drop:** cancel the Linear issue or project, and add `superseded-by` or a one-line reason at
   the top of the file.
 - **Commits** landing RFC work carry `(RFC-NNN)`, so `git log --grep=RFC-NNN` is its history.
-  Put the Linear id in the branch name or PR title (`sh-12-...`, `SH-12: ...`) so Linear links
-  the work.
+  They also carry the Linear id (`(SH-12)`) so Linear links the work; no per-issue branch.
 
 | RFC | Title | Type | Linear |
 | --- | --- | --- | --- |

@@ -48,8 +48,8 @@ RFC, read the RFC file too: the RFC is the design, the issue is the work.
 
 - Move it to In Progress when you start and In Review when a PR is up. Done is set when the work
   merges.
-- Put the id in the branch name (`sh-12-short-slug`) or PR title (`SH-12: ...`) so Linear links
-  the PR.
+- Work on the checked-out branch; do not create a per-issue branch. Put the id in each commit
+  message (`feat(std): ... (SH-12)`) so Linear links the commits.
 - If you stop to ask a question, add `needs-info`, remove `agent-ready`, and ask in a comment.
 - Found something new? Open a new issue for it instead of widening the current one.
 
