@@ -29,31 +29,105 @@ pub type Memory = Buffer(u8)           // what an allocator hands out
 
 ## Motivation
 
-`owned` on a pointer promised something the checker never delivered. It does two jobs today:
+### What `owned` on a pointer field does today
 
-- **It makes the type non-copyable.** This part works, and is all the checker tracks.
-- **It lets the declaring module `move` a value out through the pointer** (E2125, E2127). The move
-  does not mark anything dead (spec §3.2: "trusted rather than tracked"). The code stays correct
-  only because each author balances the books by hand with `leak`.
+An `owned` field has two effects in the checker, and only the first is tracked.
 
-Library authors were forced into it: an `owned` field was the only way to be non-copyable (even
-`NoCopy` is `owned __marker: ()`), and an `owned` pointer was the only way past E2125. So every
-type that needed either one put ownership on a pointer, and in three of the four cases the
-annotation describes the ownership wrongly:
+1. **The enclosing type is not copyable** (RFC-028). Binding, passing or returning a value of it
+   moves it, and reusing the source is E2124. `owned p: &T` behaves here exactly like
+   `owned fd: i32`.
+2. **The declaring module may `move` out through it.** Inside the module that declares the type,
+   `move` accepts a place reached through an `owned` or `Memory` field (`move self.__state.*`,
+   `move (self.slots + i).*`), and so does a `move` parameter given that place with no keyword
+   (spec §3.2 "What `move` may take"; E2125, E2127). Outside the module both are refused.
 
-- **`Rc`, `Arc`** (`std/rc.f`): `retain` copies the `owned` pointer, so N handles each "own" the
-  same block. The count owns it, not any handle.
-- **`Task`** (`std/task.f`): `__result` points into a slot in the scope's arena. The task does not
-  own that storage, and a result nobody awaits is never released.
-- **Channel waiters** (`std/channel.f`): `SendWaiter.value` points at a local in the sender's frame.
-  The receiver moves the value out (`move w.value.*`, and with no `move` keyword at all in
-  `s.buffer.push_back(w.value.*)`), and the sender cancels its own obligation with `leak(value)`.
-  `SendArm` holds `value: T` and also `waiter.value = &a.value`, two claims on one value; the
-  checker would accept releasing it through either.
-- **`Channel`** itself is a single owner, but `deinit` copies the whole `ChannelState` onto the
-  stack (`let state = move self.__state.*`) only to get past the checker.
+The second effect is unchecked by design. Spec §3.2: "Inside `owned` storage the module is trusted
+rather than tracked: the move does not mark the slot dead, so reading it again is the module's own
+error to avoid." After `let v = move p.*` the checker still treats `*p` as live. It does not
+refuse a second `move p.*`, a read of `*p`, or the release that whoever owns the storage behind
+`p` performs at scope end. The only thing between that and a double release is a `leak` call
+written by hand on the binding that storage belongs to.
 
-Pointers alias. A value cannot be owned twice if pointers are never allowed to own it at all.
+The first effect does not stop aliasing either. Non-copyability applies to the struct, not to the
+pointer in it: `&T` is copyable, so a field read hands out a second pointer that the new value then
+declares `owned` again. `Rc.retain` (`std/rc.f`) does exactly that, and it is intended:
+
+```flang
+return .{ __inner = self.__inner, __allocator = self.__allocator }   // N handles, one block
+```
+
+### Where the hand-placed `leak`s are
+
+`std/channel.f` hands a value from a waiting sender to a receiver without copying it. The sender's
+value stays in the sender's frame; the waiter points at it through an `owned` field:
+
+```flang
+type SendWaiter(T) = struct {
+    coroutine: &Coroutine
+    owned value: &T          // points at `value` in the sender's `await` frame
+    ...
+}
+```
+
+The receiver takes it in `try_recv`:
+
+```flang
+const v = move w.value.*                 // allowed: `owned` field, module std.channel
+s.buffer.push_back(w.value.*)            // same move, through a `move` parameter, no keyword
+```
+
+Neither marks anything dead. The sender's `value` binding is still live as far as the checker
+knows, so the sender cancels its own release by hand once it wakes, in `SendOp.await`:
+
+```flang
+Done => {
+    leak(w)
+    leak(value)        // the receiver took it; without this, `value` is released at scope end
+    return Ok(())
+}
+```
+
+The correctness of every handoff rests on the sender choosing the right branch: `leak(value)` on
+`Done`, `move value` into the error on `Closed` and `Cancelled`. Get the status wrong, or forget
+the `leak`, and the value is released twice, once by the receiver and once by the sender's scope.
+The checker accepts every one of these mistakes. `RecvWaiter` has the mirror-image invariant:
+`leak(received)` on `Closed` and `Cancelled`, where `received` was declared but never written.
+
+The same pattern elsewhere:
+
+- **`Rc`, `Arc`** (`std/rc.f`): N handles each hold the block as `owned`. What actually owns it is
+  the count; `deinit` moves the value out only when the count reaches zero, and every handle ends
+  with `leak(self)`.
+- **`Task`** (`std/task.f`): `owned __result: &T` points at `slot.result` in a block the scope's
+  arena holds. The task does not own that storage. `await` does `move self.__result.*` then
+  `leak(self)`; a task that is never awaited never releases its result.
+- **`SendArm`** (`std/channel.f`) holds `value: T`, and its waiter holds `value = &a.value` as
+  `owned`. Two fields claim the same value, and the checker accepts releasing it through either.
+- **`Channel`** has one owner, but `deinit` copies the whole `ChannelState` onto the stack
+  (`let state = move self.__state.*`) only to get a binding the checker will let it release.
+
+Authors reached for `owned` pointers because nothing else got past the checker: an `owned` field
+was the only source of non-copyability (`NoCopy` is itself `owned __marker: ()`), and an `owned`
+pointer was the only way past E2125.
+
+### What the draft changes
+
+The gap is a value leaving storage through a pointer while the storage's owner still counts it as
+live. The draft removes that operation outside `core.memory` instead of trying to track it:
+
+- **Through a reference, a value is exchanged, not taken.** `replace(&slot, v)` returns the old
+  value and leaves `v` in the slot; `install` releases the old one; `swap` trades two. All three go
+  through `&move`, which never leaves a slot empty (E2137). Each side ends with exactly one owned
+  value, so no `leak` is needed to balance the books.
+- **A slot that may be empty is a `T?`.** The channel handoff becomes
+  `let v = replace(w.value, None)` on the receiver's side. The sender's binding is a `T?` that
+  now holds `None`; at scope end it is released like any other value, and releasing `None` does
+  nothing. The `Done` / `Closed` / `Cancelled` branches no longer need different cleanup.
+- **Owners are values the checker already tracks.** `Channel` owns its state through a
+  `Buffer(ChannelState(T))`, `Task` results sit in a scope-owned `T?`, and `Rc` / `Arc` hold a plain
+  pointer plus `NoCopy`, rebuilding an owner with `from_raw` only when the count reaches zero.
+
+What stays trusted is a short list of named `core.memory` functions (see "What remains trusted").
 
 ## Design
 
@@ -131,9 +205,9 @@ pub type Memory = Buffer(u8)
 
 ### Shared ownership is the escape hatch
 
-The checker tracks single ownership. `Rc` and `Arc` exist to provide shared ownership on top of
-it, so by definition they cannot be checked, and no rule should pretend to check them. The design
-makes their escape explicit and local:
+The checker tracks single ownership. `Rc` and `Arc` implement shared ownership on top of it: the
+release point depends on a runtime count, which the checker cannot see. The design keeps that
+unchecked step in one place per type:
 
 - `rc(v)` builds a one-element `Buffer(RcInner(T))` and gives it up as a raw pointer (`leak`).
 - A handle holds that pointer plainly, plus `NoCopy`. It owns one count, not the block.
