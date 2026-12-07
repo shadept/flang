@@ -7,10 +7,12 @@
 // Each piece is one whitespace run or one line comment, printed escaped. Omitted when that side has
 // no trivia.
 
+import std.allocator
 import std.collections.list
 import std.env
 import std.io.file
 import std.io.print
+import std.io.stream
 import std.option
 import std.result
 import std.string
@@ -34,7 +36,7 @@ pub fn main() i32 {
     const argv = args.as_slice()
     const path = argv[1]
 
-    let file = open_file(path, FileMode.Read) match {
+    let src = open(path, FileMode.Read, Encoding.Utf8) match {
         Ok(v) => move v
         Err(_) => {
             const msg = $"dump_tokens: cannot open {path}"
@@ -43,15 +45,17 @@ pub fn main() i32 {
             return 1
         }
     }
-    const read_result = read_all(&file)
-    close_file(file)
-    if read_result.is_err() {
-        const msg = $"dump_tokens: read failed: {path}"
-        defer msg.deinit()
-        println(msg.view())
-        return 1
+    const read_result = src.read_all(1 << 30, context.allocator).await()
+    src.close()
+    let source = read_result match {
+        Ok(text) => move text
+        Err(_) => {
+            const msg = $"dump_tokens: read failed: {path}"
+            defer msg.deinit()
+            println(msg.view())
+            return 1
+        }
     }
-    let source = read_result.unwrap()
     defer source.deinit()
 
     let lx = lexer(source.view())

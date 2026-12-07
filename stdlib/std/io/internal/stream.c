@@ -15,6 +15,9 @@
  *   6 = AddrNotAvailable   14 = UnexpectedEnd
  *   7 = InvalidAddress     15 = Other(errno)
  *
+ * `__flang_io_fs_errno` gives an errno standing for an FsError tag that
+ * IoError has no tag for (see std/io/types.f for the FsError order).
+ *
  * Return conventions:
  *   __flang_io_read, __flang_io_write : 0 = OK (count in *out_n),
  *                                       -1 = would block, else errno
@@ -54,6 +57,21 @@ int32_t __flang_io_error_kind(int32_t e) {
         case EPIPE:         return 10;
         case EINVAL:        return 11;
         default:            return 15;
+    }
+}
+
+int32_t __flang_io_fs_errno(int32_t fs_error) {
+    switch (fs_error) {
+#ifdef ENOTDIR
+        case 2:  return ENOTDIR;
+#endif
+#ifdef ENOSYS
+        case 4:  return ENOSYS;
+#endif
+#ifdef ENOTEMPTY
+        case 8:  return ENOTEMPTY;
+#endif
+        default: return EIO;
     }
 }
 

@@ -942,7 +942,7 @@ Any function with first parameter `T`, `move T` or `&T` can be called as `value.
 
 **That rewrite is the only implicit reference in the language.** A free call passing `x` where the parameter is `&x` is an error, not an auto-reference; a reference is never implicitly dereferenced to a value; and the coercion ladder (§9.2) is closed to user types. The one user-defined adaptation, `op_deref` (§7.1), turns a reference into another reference and nothing else. Keeping both directions out is what keeps this from becoming C++'s implicit conversions.
 
-**The receiver follows the first parameter** (§3.2). `f.close_file()` with `close_file(file: move File)` moves `f`; `xs.len()` with `len(self: List(T))` reads. A `move self` parameter of a non-copyable type is not reachable through a `&T` receiver or an `op_deref` hop (E2128): the value behind the reference stays with its owner.
+**The receiver follows the first parameter** (§3.2). `f.close()` with `close(self: move FileStream)` moves `f`; `xs.len()` with `len(self: List(T))` reads. A `move self` parameter of a non-copyable type is not reachable through a `&T` receiver or an `op_deref` hop (E2128): the value behind the reference stays with its owner.
 
 ### 7.3 Lambdas
 

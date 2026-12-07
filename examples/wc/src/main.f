@@ -2,6 +2,7 @@ import std.env
 import std.io.file
 import std.io.print
 import std.io.reader
+import std.io.stream
 
 fn is_whitespace(c: u8) bool {
     return c == ' ' or c == '\t' or c == '\n' or c == '\r'
@@ -109,7 +110,7 @@ pub fn main() i32 {
     } else {
         for i in 0..files.len {
             const a = files[i]
-            const file = open_file(a, FileMode.Read) match {
+            const file = open(a, FileMode.Read) match {
                 Ok(f) => move f
                 Err(_) => {
                     print("wc: ")
@@ -122,7 +123,7 @@ pub fn main() i32 {
             let words = 0
             let bytes_count = 0
             count(file.reader(), &lines, &words, &bytes_count)
-            close_file(file)
+            file.close()
             print_counts(&sb, lines, words, bytes_count, show_lines, show_words, show_bytes, a)
             total_lines = total_lines + lines
             total_words = total_words + words

@@ -9,6 +9,7 @@ import std.collections.list
 import std.io.dir
 import std.io.file
 import std.io.fs
+import std.io.stream
 import std.option
 import std.path
 import std.result
@@ -119,7 +120,7 @@ fn bind_header(cc: &CompilerInfo, header: String, vendor_dir: String, report: &B
         None => {}
     }
     const pre = preprocess(cc, probe_path.view(), dirs.as_slice())
-    remove_file(probe_path.view())
+    file(probe_path.view()).remove()
     if pre.is_err() {
         const why = pre.unwrap_err()
         report.errors.push($"FFI: {header}: the C preprocessor failed:\n{why.view()}")
@@ -265,12 +266,12 @@ fn file_hash(path: String) usize? {
 fn write_atomic(path: String, contents: String) bool {
     const tmp = $"{path}.tmp"
     defer tmp.deinit()
-    let f = open_file(tmp.view(), FileMode.Write) match {
+    let f = open(tmp.view(), FileMode.Write) match {
         Ok(v) => move v
         Err(_) => return false
     }
-    const w = write(&f, contents)
-    close_file(f)
+    const w = f.write_all(contents.as_raw_bytes()).await()
+    f.close()
     if w.is_err() {
         return false
     }

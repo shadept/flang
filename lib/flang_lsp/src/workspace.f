@@ -15,6 +15,7 @@ import std.collections.set
 import std.io.dir
 import std.io.file
 import std.io.fs
+import std.io.stream
 import std.option
 import std.path
 import std.result
@@ -370,9 +371,9 @@ test "path_under requires a separator boundary" {
 
 // Writes `text` to `path`, replacing it.
 fn put_file(path: String, text: String) {
-    let f = open_file(path, FileMode.Write).unwrap()
-    const _w = f.write(text)
-    const _c = close_file(f)
+    let f = open(path, FileMode.Write).unwrap()
+    const _w = f.write_all(text.as_raw_bytes()).await()
+    const _c = f.close()
 }
 
 test "catch-up sees edited sources, a new project file and a changed manifest" {
@@ -431,7 +432,7 @@ test "catch-up sees edited sources, a new project file and a changed manifest" {
     defer b.deinit()
     put_file(b.view(), "pub fn b() i32 { return 3 }\n")
     assert_true(set_changed(&ws, 0), "a new project file changes the set")
-    const _rb = remove_file(b.view())
+    const _rb = file(b.view()).remove()
 
     put_file(toml.view(), "[project]\nname = \"u\"\n")
     assert_true(set_changed(&ws, 0), "an edited manifest changes the set")

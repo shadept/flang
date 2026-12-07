@@ -15,6 +15,7 @@ import std.result
 #foreign fn __flang_io_pipe(out_read: &i32, out_write: &i32) i32
 #foreign fn __flang_io_close(fd: i32)
 #foreign fn __flang_io_error_kind(errno: i32) i32
+#foreign fn __flang_io_fs_errno(fs_error: i32) i32
 
 // Reads once into `buf`: the count, 0 at the end, or null when nothing has arrived on a
 // non-blocking descriptor.
@@ -49,6 +50,19 @@ pub fn os_pipe() Result((i32, i32), IoError) {
 
 pub fn os_close(fd: i32) {
     __flang_io_close(fd)
+}
+
+// The `IoError` for a failure the filesystem layer reported. A failure `IoError` has no tag for
+// keeps an error number standing for it.
+pub fn io_error_from_fs(e: FsError) IoError {
+    return e match {
+        NotFound => IoError.NotFound
+        PermissionDenied => IoError.PermissionDenied
+        NameTooLong => IoError.NameTooLong
+        InvalidArgument => IoError.InvalidArgument
+        AlreadyExists => IoError.AlreadyExists
+        _ => IoError.Other(__flang_io_fs_errno(e as i32))
+    }
 }
 
 fn transfer(rc: i32, n: usize) Result(usize?, IoError) {

@@ -12,9 +12,11 @@
 // Resolution is flat and path-only: no transitive deps, no lockfile. Paths are normalised to
 // forward slashes before any prefix comparison.
 
+import std.allocator
 import std.collections.list
 import std.io.file
 import std.io.fs
+import std.io.stream
 import std.option
 import std.path
 import std.result
@@ -314,15 +316,16 @@ fn source_root(project_dir: String, source_glob: String) OwnedString {
     return out
 }
 
-// Read a whole file as text, or null when it cannot be opened or read.
+const MAX_TEXT_BYTES: usize = 1 << 30
+
+// Read a whole file as text, or null when it cannot be opened or read, or is not UTF-8.
 pub fn read_text(path: String) OwnedString? {
-    let f = open_file(path, FileMode.Read) match {
+    let src = open(path, FileMode.Read, Encoding.Utf8) match {
         Ok(v) => move v
         Err(_) => return null
     }
-    const rd = read_all(&f)
-    close_file(f)
-    return rd.ok()
+    defer src.close()
+    return src.read_all(MAX_TEXT_BYTES, context.allocator).await().ok()
 }
 
 // Internal helpers

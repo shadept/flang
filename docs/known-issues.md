@@ -3202,7 +3202,7 @@ const-eval pass, so the literal stays an unconstrained var and the
 enclosing `let` refuses the function at lowering (the one sanctioned
 `Var`-at-lowering shape — it routes to the subset gate, not a guessed
 width). Literal counts (`[0u8; 4096]`, underscores allowed) work.
-`std.io.file.read_all_inplace` is the in-tree instance.
+No in-tree code hits it today.
 
 ### Self-Host: For-Over-Iterator Loop Variables Are Untyped
 

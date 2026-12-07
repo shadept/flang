@@ -5,12 +5,14 @@
 //   cat data.csv | fcsv name,age 0..10
 //   fcsv --count data.csv      # SIMD-accelerated newline count
 
+import std.allocator
 import std.conv
 import std.encoding.csv
 import std.env
 import std.io.file
 import std.io.print
 import std.io.reader
+import std.io.stream
 import std.simd
 
 fn print_usage() {
@@ -225,7 +227,7 @@ fn run(
 }
 
 fn run_count(file_path: String) i32 {
-    let file = open_file(file_path, FileMode.Read) match {
+    let file = open(file_path, FileMode.Read, Encoding.Utf8) match {
         Ok(f) => move f
         Err(_) => {
             print("fcsv: cannot open ")
@@ -233,8 +235,8 @@ fn run_count(file_path: String) i32 {
             return 1
         }
     }
-    const data = read_all(&file)
-    close_file(file)
+    const data = file.read_all(1 << 30, context.allocator).await()
+    file.close()
     let owned = data match {
         Ok(text) => move text
         Err(_) => {
@@ -300,9 +302,9 @@ pub fn main() i32 {
 
         // First non-range arg: try as file, fall back to columns
         if file_path.len == 0 and columns_arg.len == 0 {
-            open_file(argv, FileMode.Read) match {
+            open(argv, FileMode.Read) match {
                 Ok(f) => {
-                    close_file(f)
+                    f.close()
                     file_path = argv
                 }
                 Err(_) => columns_arg = argv
@@ -321,7 +323,7 @@ pub fn main() i32 {
     }
 
     if file_path.len > 0 {
-        let file = open_file(file_path, FileMode.Read) match {
+        let file = open(file_path, FileMode.Read) match {
             Ok(f) => move f
             Err(_) => {
                 print("fcsv: cannot open ")
@@ -341,7 +343,7 @@ pub fn main() i32 {
             has_tail,
         )
         reader.deinit()
-        close_file(file)
+        file.close()
         return code
     } else {
         let reader: CsvReader

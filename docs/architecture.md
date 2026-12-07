@@ -105,7 +105,7 @@ std.io.types             FileKind, FileInfo, FsError, IoError   no deps, no sysc
 std.io.internal.fs       filesystem #foreigns + fs.c            raw_* over FsError
 std.io.internal.stream   descriptor #foreigns + stream.c        os_* over IoError
 std.io.fs                a path      stat, exists, rename, walk_dir, glob, cwd
-std.io.file              an open File   open/read/write/close, remove_file
+std.io.file              a File / FileStream   queries, open, stdin/stdout/stderr
 std.io.dir               an open Dir    entries, create_dir, remove_dir
 std.io.stream            a stream    ReadStream/WriteStream, operations, Text(S)
 ```
@@ -114,9 +114,20 @@ std.io.stream            a stream    ReadStream/WriteStream, operations, Text(S)
 `internal/fs.c` is the only place three per-platform disagreements are
 resolved: errno / Win32 codes (translated to `FsError`), `O_*` open flags
 (selected from a portable mode integer), and NUL-terminated C strings (copied
-from the caller's `String` view, so no caller can forget). `file` and `dir`
-translate `FsError` into `FileError` / `DirError` through one function each,
-so a new errno mapping is added once, in the shim, and lands everywhere.
+from the caller's `String` view, so no caller can forget). `file` translates
+`FsError` into `IoError` through `internal.stream`'s `io_error_from_fs`, and
+`dir` into `DirError`, one function each, so a new errno mapping is added once,
+in the shim, and lands everywhere.
+
+`std.io.file` follows RFC-049 §4.5. A `File` is a path with queries (`exists`,
+`size`, `kind`, `absolute_path`, `rename`, `remove`) and no OS handle; `stream`
+or `open` returns a `FileStream`, which owns its descriptor, or a
+`Text(FileStream)`. `stdin`, `stdout` and `stderr` are `StdStream` constants:
+copyable, never closed from FLang, so each always means its descriptor number.
+`FileStream` and `StdStream` also offer `Reader` / `Writer` (the interfaces
+formatting and codecs use) through hand-written vtables, because `#implement`
+would need byte-level `read` / `write` functions that shadow the stream
+operations.
 
 `std.io.stream` is RFC-049's stream layer. A stream type implements the
 `ReadStream` / `WriteStream` contracts (`try_read` / `try_write`, which never

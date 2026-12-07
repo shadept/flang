@@ -1,78 +1,124 @@
-// std.io.file - an open file and the operations that need one.
+// std.io.file - files on disk, and the process's standard streams.
 //
-// Sits on std.io.internal.fs, which owns every syscall. This module holds a File and reports
-// `FileError`: the set of things that can go wrong when the thing you named is meant to be a file.
-// Directory-shaped failures (NotEmpty, NotADirectory) are not in it, by construction.
+// A `File` names a file by its path and answers questions about it: whether it exists, its size and
+// kind, its absolute path. It holds no OS handle, so it is copied freely and needs no release, and
+// each question asks the OS afresh. `stream` opens it, and `open(path, ...)` is the shorthand:
 //
-// Paths are ordinary String views. Nothing here requires NUL termination - internal copies before
-// it reaches the OS.
+//     const src = open("main.f", FileMode.Read, Encoding.Utf8)?
+//     defer src.close()
+//     const code = src.read_all(1 << 20, a).await()?
+//
+// The number of arguments picks the stream: `open(path, mode)` returns a binary `FileStream`, and
+// `open(path, mode, encoding)` returns `Text(FileStream)`. Reads and writes are the operations of
+// `std.io.stream`. A regular file is always ready, so they never wait for readiness; they block for
+// as long as the disk takes.
+//
+// `stdin`, `stdout` and `stderr` are `StdStream`s: descriptors 0, 1 and 2, which FLang never
+// closes.
+//
+// Paths are ordinary String views. Nothing here requires NUL termination: internal copies a path
+// before it reaches the OS.
 
 import std.allocator
 import std.io.internal.fs
+import std.io.internal.stream
 import std.io.reader
+import std.io.stream
 import std.io.types
 import std.io.writer
-import std.option
 import std.result
 import std.string
-import std.string_builder
 import std.test
 
 pub type FileMode = enum {
     Read
+    // Creates the file, or truncates it when it exists.
     Write
+    // Creates the file when it does not exist, and writes at its end.
     Append
 }
 
-pub type FileEncoding = enum {
-    Utf8
-    Ascii
-}
+// =============================================================================
+// File
+// =============================================================================
 
-// Order is load-bearing for existing callers: IOError stays tag 0.
-pub type FileError = enum {
-    IOError
-    NotFound
-    PermissionDenied
-    AlreadyExists
-    NameTooLong
-    InvalidArgument
-}
-
-pub type FileHandle = struct {
-    owned fd: i32
-}
-
+// A file on disk, named by `path`, which it borrows. Holds no OS handle: nothing to release, and
+// every query is a fresh syscall, so no answer goes stale.
 pub type File = struct {
     path: String
-    mode: FileMode
-    encoding: FileEncoding
-    handle: FileHandle
 }
 
-// =============================================================================
-// Error translation
-// =============================================================================
+// The file at `path`. Touches nothing on disk.
+pub fn file(path: String) File {
+    return .{ path = path }
+}
 
-// The OS speaks FsError; this module speaks FileError. This is the only place the two meet, so a
-// new errno mapping is added once, in fs.c, and lands here automatically.
-//
-// NotADirectory and NotEmpty cannot describe a file operation - a caller that hit one asked for
-// something structurally impossible, which is IOError's job.
-fn to_file_error(e: FsError) FileError {
-    return e match {
-        NotFound => FileError.NotFound
-        PermissionDenied => FileError.PermissionDenied
-        AlreadyExists => FileError.AlreadyExists
-        NameTooLong => FileError.NameTooLong
-        InvalidArgument => FileError.InvalidArgument
-        _ => FileError.IOError
-    }
+// Whether something exists at the path. Follows symlinks.
+pub fn exists(self: File) bool {
+    return raw_stat(self.path).is_ok()
+}
+
+// The file's size in bytes. Follows symlinks.
+pub fn size(self: File) Result(u64, IoError) {
+    const info = raw_stat(self.path).map_err(io_error_from_fs)?
+    return Ok(info.size)
+}
+
+// What is at the path: a file, a directory, or something else. Follows symlinks, so a link reports
+// its target's kind.
+pub fn kind(self: File) Result(FileKind, IoError) {
+    const info = raw_stat(self.path).map_err(io_error_from_fs)?
+    return Ok(info.kind)
+}
+
+// The path with symlinks and `..` resolved, as a string from `allocator`. Fails when nothing exists
+// at the path.
+pub fn absolute_path(self: File, allocator: &Allocator) Result(OwnedString, IoError) {
+    return raw_realpath(self.path, allocator).map_err(io_error_from_fs)
+}
+
+// Moves the file to `to`, replacing what is there. Both paths must be on one filesystem.
+pub fn rename(self: File, to: String) Result((), IoError) {
+    return raw_rename(self.path, to).map_err(io_error_from_fs)
+}
+
+// Deletes the file, or a symlink itself, never its target. Fails on a directory.
+pub fn remove(self: File) Result((), IoError) {
+    return raw_unlink(self.path).map_err(io_error_from_fs)
+}
+
+// Opens the file as a binary stream.
+pub fn stream(self: File, mode: FileMode) Result(FileStream, IoError) {
+    const fd = raw_open(self.path, open_mode(mode)).map_err(io_error_from_fs)?
+    return Ok(FileStream { __fd = fd })
+}
+
+// Opens the file as text in `encoding`. The text stream's read buffer comes from `allocator`.
+pub fn stream(
+    self: File,
+    mode: FileMode,
+    encoding: Encoding,
+    allocator: &Allocator = context.allocator,
+) Result(Text(FileStream), IoError) {
+    return Ok(text(self.stream(mode)?, encoding, allocator))
+}
+
+// Opens the file at `path` as a binary stream: `file(path).stream(mode)`.
+pub fn open(path: String, mode: FileMode) Result(FileStream, IoError) {
+    return file(path).stream(mode)
+}
+
+// Opens the file at `path` as text: `file(path).stream(mode, encoding, allocator)`.
+pub fn open(
+    path: String,
+    mode: FileMode,
+    encoding: Encoding,
+    allocator: &Allocator = context.allocator,
+) Result(Text(FileStream), IoError) {
+    return file(path).stream(mode, encoding, allocator)
 }
 
 fn open_mode(mode: FileMode) i32 {
-    // The numeric O_* values differ between Linux, macOS and Windows; fs.c resolves them. This is a
-    // portable selector, not a flag set.
     return mode match {
         Read => FS_OPEN_READ
         Write => FS_OPEN_WRITE
@@ -81,221 +127,167 @@ fn open_mode(mode: FileMode) i32 {
 }
 
 // =============================================================================
-// Open / close
+// FileStream
 // =============================================================================
 
-pub fn open_file(path: String, mode: FileMode) Result(File, FileError) {
-    return open_file(path, mode, FileEncoding.Utf8)
+// An open file. Owns its descriptor, which `close` releases. A `ReadStream` and a `WriteStream`:
+// read and write it with the operations of `std.io.stream`.
+pub type FileStream = struct {
+    owned __fd: i32
 }
 
-pub fn open_file(path: String, mode: FileMode, encoding: FileEncoding) Result(File, FileError) {
-    const fd = raw_open(path, open_mode(mode)).map_err(to_file_error)?
-    return Ok(File {
-        path = path,
-        mode = mode,
-        encoding = encoding,
-        handle = FileHandle { fd = fd },
-    })
+pub fn try_read(self: &FileStream, buf: u8[]) Result(usize?, IoError) {
+    return os_try_read(self.__fd, buf)
 }
 
-pub fn close_file(file: move File) Result((), FileError) {
-    const fd = file.handle.fd
-    // The descriptor leaves the language through the syscall below.
-    leak(file)
-    return raw_close(fd).map_err(to_file_error)
+pub fn try_write(self: &FileStream, data: u8[]) Result(usize?, IoError) {
+    return os_try_write(self.__fd, data)
 }
 
-// Deletes a file, or a symlink itself - never the symlink's target. A directory is rejected by the
-// OS; use `remove_dir` from std.io.dir.
-pub fn remove_file(path: String) Result((), FileError) {
-    return raw_unlink(path).map_err(to_file_error)
+pub fn fd(self: &FileStream) i32 {
+    return self.__fd
 }
 
-// =============================================================================
-// Bulk read / write
-// =============================================================================
-
-pub fn read_all(
-    file: &File,
-    allocator: &Allocator = context.allocator,
-) Result(OwnedString, FileError) {
-    const PAGE_SIZE = 4096
-    let sb = string_builder(PAGE_SIZE, allocator)
-    defer sb.deinit()
-    loop {
-        const tail = sb.unwritten_buf()
-        const n = raw_read(file.handle.fd, tail).map_err(to_file_error)?
-        sb.commit(n)
-        if n < tail.len {
-            break
-        }
-        // Grow capacity by one page. StringBuilder doubles capacity on each growth, so subsequent
-        // calls over-allocate. This amortizes allocation cost and aligns with typical file size
-        // distributions (many small, few large).
-        sb.ensure_capacity(sb.capacity() + PAGE_SIZE)
-    }
-    return Ok(sb.to_string())
+// The stream as a `Reader`, the interface parsers and codecs read through. A failed read reads as
+// the end.
+pub fn reader(self: &FileStream) Reader {
+    return .{ _ctx = self as &u8, _vtable = &FILE_READER }
 }
 
-pub fn read_all_inplace(file: &File, allocator: &Allocator) Result(OwnedString, FileError) {
-    const PAGE_SIZE = 4096
-    let sb = string_builder(PAGE_SIZE, allocator)
-    defer sb.deinit()
-    let buf = [0u8; 4096]
-    loop {
-        const buf_slice = buf as u8[]
-        const n = raw_read(file.handle.fd, buf_slice).map_err(to_file_error)?
-        sb.append_bytes(buf_slice[..n])
-        if n < PAGE_SIZE {
-            break
-        }
-    }
-    return Ok(sb.to_string())
-}
-
-pub fn write(file: &File, value: String) Result((), FileError) {
-    // TODO handle encoding
-    let bytes = value.as_raw_bytes()
-    let total_written = 0usize
-    loop {
-        if total_written >= bytes.len {
-            break
-        }
-        const n = raw_write(file.handle.fd, bytes[total_written..bytes.len])
-            .map_err(to_file_error)?
-        // A zero-length write with bytes still pending would spin forever.
-        if n == 0 {
-            return Err(FileError.IOError)
-        }
-        total_written = total_written + n
-    }
-    return Ok(())
+// Closes the file. An error here can mean written data did not reach the disk.
+pub fn close(self: move FileStream) Result((), IoError) {
+    const fd = self.__fd
+    leak(self)
+    return raw_close(fd).map_err(io_error_from_fs)
 }
 
 // =============================================================================
-// Reader / Writer interface implementations
+// Standard streams
 // =============================================================================
 
-fn read(self: &File, buf: u8[]) usize {
-    return raw_read(self.handle.fd, buf).unwrap_or(0)
+// One of the process's standard streams, by descriptor number. Copyable, and never closed from
+// FLang: it is whatever the descriptor refers to at each call, including after a redirection swaps
+// it. A `ReadStream` and a `WriteStream`, and also a `Reader` and a `Writer`, the interfaces
+// formatting and codecs work over.
+pub type StdStream = struct {
+    __fd: i32
 }
 
-fn write(self: &File, data: u8[]) usize {
-    return raw_write(self.handle.fd, data).unwrap_or(0)
+pub const stdin = StdStream { __fd = 0 }
+pub const stdout = StdStream { __fd = 1 }
+pub const stderr = StdStream { __fd = 2 }
+
+pub fn try_read(self: &StdStream, buf: u8[]) Result(usize?, IoError) {
+    return os_try_read(self.__fd, buf)
 }
 
-#implement(File, Reader)
-#implement(File, Writer)
-
-pub fn buffered_reader(file: &File, storage: u8[]) BufferedReader {
-    return buffered_reader(file.reader(), storage)
+pub fn try_write(self: &StdStream, data: u8[]) Result(usize?, IoError) {
+    return os_try_write(self.__fd, data)
 }
 
-pub fn buffered_writer(file: &File, storage: u8[]) BufferedWriter {
-    return buffered_writer(file.writer(), storage)
+pub fn fd(self: &StdStream) i32 {
+    return self.__fd
 }
 
-// Put the file's descriptor into binary mode. Files opened by `open_file` already are; the standard
-// streams inherit the platform default, which on Windows is text mode - reads collapse CRLF and
-// stop at ^Z, writes expand \n to \r\n. A byte-exact protocol over stdin/stdout (the LSP's
-// Content-Length framing) must switch them first. No-op on POSIX. Returns false when the OS
-// refuses.
-pub fn set_binary_mode(file: &File) bool {
-    return raw_set_binary(file.handle.fd)
+// The stream as a `Reader`. A failed read reads as the end.
+pub fn reader(self: &StdStream) Reader {
+    return .{ _ctx = self as &u8, _vtable = &STD_READER }
 }
 
-// =============================================================================
-// Standard streams (stdin/stdout/stderr as Files)
-// =============================================================================
-
-pub const stdin = File {
-    path = "<stdin>",
-    mode = FileMode.Read,
-    encoding = FileEncoding.Utf8,
-    handle = FileHandle { fd = 0 },
+// The stream as a `Writer`. A failed write reports nothing written.
+pub fn writer(self: &StdStream) Writer {
+    return .{ _ctx = self as &u8, _vtable = &STD_WRITER }
 }
 
-pub const stdout = File {
-    path = "<stdout>",
-    mode = FileMode.Write,
-    encoding = FileEncoding.Utf8,
-    handle = FileHandle { fd = 1 },
+// Puts the descriptor into binary mode. On Windows the standard streams start in text mode: reads
+// collapse CRLF and stop at ^Z, and writes expand \n to \r\n. A byte-exact protocol over them must
+// switch first. Does nothing on POSIX. Returns false when the OS refuses.
+pub fn set_binary_mode(self: &StdStream) bool {
+    return raw_set_binary(self.__fd)
 }
 
-pub const stderr = File {
-    path = "<stderr>",
-    mode = FileMode.Write,
-    encoding = FileEncoding.Utf8,
-    handle = FileHandle { fd = 2 },
+const FILE_READER = ReaderVtable { read = file_read }
+const STD_READER = ReaderVtable { read = std_read }
+const STD_WRITER = WriterVtable { write = std_write }
+
+fn file_read(ctx: &u8, buf: u8[]) usize {
+    const s = ctx as &FileStream
+    return s.read(buf).await().unwrap_or(0)
+}
+
+fn std_read(ctx: &u8, buf: u8[]) usize {
+    const s = ctx as &StdStream
+    return s.read(buf).await().unwrap_or(0)
+}
+
+fn std_write(ctx: &u8, data: u8[]) usize {
+    const s = ctx as &StdStream
+    return s.write(data).await().unwrap_or(0)
 }
 
 // =============================================================================
 // Tests
 // =============================================================================
 
-test "open_file on a missing path reports NotFound, not IOError" {
-    const r = open_file("definitely_not_here.txt", FileMode.Read)
-    assert_true(r.is_err(), "open fails")
+test "open on a missing path reports NotFound" {
+    const r = open("definitely_not_here.txt", FileMode.Read)
     assert_true(r.unwrap_err() match { NotFound => true, _ => false }, "errno reaches the caller")
 }
 
-test "write, read back, and remove a file" {
+test "write, read back, query and remove a file" {
     const p = "build/file_test.tmp"
+    let w = open(p, FileMode.Write).unwrap()
+    w.write_all("hello flang".as_raw_bytes()).await().unwrap()
+    w.close().unwrap()
 
-    const opened = open_file(p, FileMode.Write)
-    assert_true(opened.is_ok(), "open for write")
-    let w = opened.unwrap()
-    assert_true(write(&w, "hello flang").is_ok(), "write")
-    assert_true(close_file(w).is_ok(), "close after write")
+    const f = file(p)
+    assert_true(f.exists(), "it exists")
+    assert_eq(f.size().unwrap(), 11u64, "eleven bytes")
+    assert_true(f.kind().unwrap() match { File => true, _ => false }, "a regular file")
 
-    const reopened = open_file(p, FileMode.Read)
-    assert_true(reopened.is_ok(), "open for read")
-    let r = reopened.unwrap()
-    const text = read_all(&r)
-    assert_true(text.is_ok(), "read_all")
-    let owned_text = text.unwrap()
-    assert_eq(owned_text.view(), "hello flang", "round-trip")
-    owned_text.deinit()
-    assert_true(close_file(r).is_ok(), "close after read")
+    let r = open(p, FileMode.Read, Encoding.Utf8).unwrap()
+    const text = r.read_all(64, context.allocator).await().unwrap()
+    assert_eq(text.view(), "hello flang", "round-trip")
+    text.deinit()
+    r.close()
 
-    assert_true(remove_file(p).is_ok(), "remove")
-    assert_true(remove_file(p).is_err(), "second remove fails")
+    f.remove().unwrap()
+    assert_true(!f.exists(), "gone")
+    assert_true(f.remove().is_err(), "a second remove fails")
 }
 
-test "write truncates an existing file" {
-    const p = "build/file_test_trunc.tmp"
+test "write truncates and append adds to the end" {
+    const p = "build/file_test_modes.tmp"
+    let a = open(p, FileMode.Write).unwrap()
+    a.write_all("long original contents".as_raw_bytes()).await().unwrap()
+    a.close().unwrap()
 
-    let a = open_file(p, FileMode.Write).unwrap()
-    assert_true(write(&a, "long original contents").is_ok(), "first write")
-    assert_true(close_file(a).is_ok(), "close")
+    let b = open(p, FileMode.Write).unwrap()
+    b.write_all("one".as_raw_bytes()).await().unwrap()
+    b.close().unwrap()
 
-    let b = open_file(p, FileMode.Write).unwrap()
-    assert_true(write(&b, "short").is_ok(), "second write")
-    assert_true(close_file(b).is_ok(), "close")
+    let c = open(p, FileMode.Append).unwrap()
+    c.write_all("-two".as_raw_bytes()).await().unwrap()
+    c.close().unwrap()
 
-    let c = open_file(p, FileMode.Read).unwrap()
-    const text = read_all(&c).unwrap()
-    assert_eq(text.view(), "short", "old tail is gone")
+    let r = open(p, FileMode.Read, Encoding.Utf8).unwrap()
+    const text = r.read_all(64, context.allocator).await().unwrap()
+    assert_eq(text.view(), "one-two", "the old tail is gone, the append is at the end")
     text.deinit()
-    assert_true(close_file(c).is_ok(), "close")
-    assert_true(remove_file(p).is_ok(), "cleanup")
+    r.close()
+    file(p).remove().unwrap()
 }
 
-test "append adds to the end instead of truncating" {
-    const p = "build/file_test_append.tmp"
+test "rename moves a file and absolute_path resolves it" {
+    const from = "build/file_test_from.tmp"
+    const to = "build/file_test_to.tmp"
+    let w = open(from, FileMode.Write).unwrap()
+    w.close().unwrap()
 
-    let a = open_file(p, FileMode.Write).unwrap()
-    assert_true(write(&a, "one").is_ok(), "write")
-    assert_true(close_file(a).is_ok(), "close")
-
-    let b = open_file(p, FileMode.Append).unwrap()
-    assert_true(write(&b, "-two").is_ok(), "append")
-    assert_true(close_file(b).is_ok(), "close")
-
-    let c = open_file(p, FileMode.Read).unwrap()
-    const text = read_all(&c).unwrap()
-    assert_eq(text.view(), "one-two", "appended")
-    text.deinit()
-    assert_true(close_file(c).is_ok(), "close")
-    assert_true(remove_file(p).is_ok(), "cleanup")
+    file(from).rename(to).unwrap()
+    assert_true(!file(from).exists(), "the old name is gone")
+    const abs = file(to).absolute_path(context.allocator).unwrap()
+    assert_true(abs.view().ends_with("file_test_to.tmp"), "the full path ends with the name")
+    abs.deinit()
+    file(to).remove().unwrap()
 }

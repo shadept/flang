@@ -2,8 +2,11 @@
 //
 // Guess the hidden word one letter at a time. Six misses and you hang.
 
+import std.allocator
 import std.io.file
 import std.io.print
+import std.io.stream
+import std.io.types
 import std.option
 import std.random
 import std.readline
@@ -171,10 +174,10 @@ fn first_letter(line: String) char? {
 // Entry point
 // =============================================================================
 
-fn load_dictionary() Result(OwnedString, FileError) {
-    const f = open_file(DICT_PATH, FileMode.Read)?
-    defer close_file(f)
-    return read_all(&f)
+fn load_dictionary() Result(OwnedString, IoError) {
+    let f = open(DICT_PATH, FileMode.Read, Encoding.Utf8)?
+    defer f.close()
+    return f.read_all(1 << 20, context.allocator).await()
 }
 
 pub fn main() i32 {

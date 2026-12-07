@@ -24,6 +24,7 @@ import std.encoding.value
 import std.io.file
 import std.io.fs
 import std.io.reader
+import std.io.stream
 import std.io.writer
 import std.option
 import std.result
@@ -223,7 +224,7 @@ fn access_log(self: &LspServer, dir: String, msg: &RpcMessage, elapsed_us: u64?)
         None => {}
     }
     sb.append("\n")
-    const _w = write(&stderr, sb.as_view())
+    const _w = stderr.write_all(sb.as_view().as_raw_bytes()).await()
     sb.deinit()
 }
 

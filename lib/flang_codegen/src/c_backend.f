@@ -23,6 +23,8 @@ import std.io.file
 import std.io.fs
 import std.io.print
 import std.io.reader
+import std.io.stream
+import std.io.types
 import std.option
 import std.path
 import std.process
@@ -2132,15 +2134,15 @@ fn ensure_parent_dir(file_path: String) {
     }
 }
 
-fn write_c_file(path: String, contents: String) Result((), FileError) {
+fn write_c_file(path: String, contents: String) Result((), IoError) {
     // open() expects a NUL-terminated path; copy into a builder we control.
     let pbuf = string_builder(path.len + 1)
     defer pbuf.deinit()
     pbuf.append(path)
     nul_term(&pbuf)
-    let f = open_file(pbuf.as_view(), FileMode.Write)?
-    const w = write(&f, contents)
-    const c = close_file(f)
+    let f = open(pbuf.as_view(), FileMode.Write)?
+    const w = f.write_all(contents.as_raw_bytes()).await()
+    const c = f.close()
     if w.is_err() {
         return Err(w.unwrap_err())
     }
@@ -2154,7 +2156,7 @@ fn remove_file_quiet(path: String) {
     // Best-effort: ignore errors. The next compile run overwrites anyway, so a stale .c is annoying
     // rather than fatal - and this runs on a path that already failed, where a second error would
     // only bury the first.
-    remove_file(path)
+    file(path).remove()
 }
 
 // The per-target object directory: `<output>.objs/`, beside the executable. Objects need a home

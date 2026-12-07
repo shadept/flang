@@ -20,6 +20,8 @@ import std.env
 import std.io.file
 import std.io.fs
 import std.io.print
+import std.io.stream
+import std.io.types
 import std.option
 import std.path
 import std.process
@@ -1105,14 +1107,15 @@ fn output_path_for(path: String) String {
 }
 
 // The CLI edge renders IO failures; `read_source` itself stays pure.
-fn report_read_error(path: String, e: FileError) {
+fn report_read_error(path: String, e: IoError) {
     const label = e match {
         NotFound => "not found"
         PermissionDenied => "permission denied"
         NameTooLong => "path too long"
-        AlreadyExists => "already exists"
         InvalidArgument => "invalid path"
-        IOError => "read failed"
+        InvalidText => "not valid UTF-8"
+        TooLarge => "too large"
+        _ => "read failed"
     }
     const m = $"flang: cannot read `{path}`: {label}"
     defer m.deinit()
@@ -1287,10 +1290,10 @@ fn fmt_file(path: String, cfg: &FmtConfig, check: bool) FmtStatus {
         return FmtStatus.Changed
     }
     let wrote = false
-    open_file(path, FileMode.Write) match {
+    open(path, FileMode.Write) match {
         Ok(handle) => {
-            wrote = !write(&handle, formatted.view()).is_err()
-            const _closed = close_file(handle)
+            wrote = handle.write_all(formatted.view().as_raw_bytes()).await().is_ok()
+            const _closed = handle.close()
         }
         Err(_) => {}
     }

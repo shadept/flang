@@ -3,23 +3,23 @@
 //! STDOUT: created gone missing_is_not_found
 
 import std.io.file
-import std.io.fs
 import std.io.print
+import std.io.stream
+import std.io.types
 import std.result
 
-// remove_file reports FileError: unlinking is something you do to a file, so the directory-shaped
-// failures are not in its error type at all.
+// `File.remove` unlinks the file, and a second removal reports NotFound.
 fn write_fixture(path: String) bool {
-    let f = open_file(path, FileMode.Write) match {
+    let f: FileStream = open(path, FileMode.Write) match {
         Ok(v) => move v
         Err(_) => return false
     }
-    const w = write(&f, "doomed")
-    const c = close_file(f)
+    const w = f.write_all("doomed".as_raw_bytes()).await()
+    const c = f.close()
     return w.is_ok() and c.is_ok()
 }
 
-fn is_not_found(e: FileError) bool {
+fn is_not_found(e: IoError) bool {
     return e match {
         NotFound => true
         _ => false
@@ -27,30 +27,29 @@ fn is_not_found(e: FileError) bool {
 }
 
 pub fn main() i32 {
-    const path = "flang_remove_file_test.tmp"
+    const f: File = file("flang_remove_file_test.tmp")
 
-    if !write_fixture(path) {
+    if !write_fixture(f.path) {
         println("write_failed")
         return 1
     }
-    if !exists(path) {
+    if !f.exists() {
         println("missing_after_write")
         return 2
     }
     print("created ")
 
-    if remove_file(path).is_err() {
+    if f.remove().is_err() {
         println("remove_failed")
         return 3
     }
-    if exists(path) {
+    if f.exists() {
         println("still_there")
         return 4
     }
     print("gone ")
 
-    // A second removal has nothing to unlink.
-    const again = remove_file(path)
+    const again = f.remove()
     if again.is_ok() {
         println("unexpected_ok")
         return 5

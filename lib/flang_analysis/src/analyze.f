@@ -17,6 +17,7 @@ import std.collections.dict
 import std.collections.list
 import std.collections.set
 import std.io.file
+import std.io.stream
 import std.option
 import std.result
 import std.string
@@ -824,12 +825,12 @@ pub fn write_generated(self: &AnalyzedProject) usize {
     for &e in self.generated.emitted {
         const path = generated_path(e.origin_path)
         defer path.deinit()
-        let f = open_file(path.view(), FileMode.Write) match {
+        let f = open(path.view(), FileMode.Write) match {
             Ok(v) => move v
             Err(_) => continue
         }
-        const w = f.write(e.text.as_view())
-        const _c = close_file(f)
+        const w = f.write_all(e.text.as_view().as_raw_bytes()).await()
+        const _c = f.close()
         if w.is_ok() {
             written = written + 1
         }

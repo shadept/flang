@@ -3,6 +3,7 @@ import std.encoding.value
 import std.env
 import std.io.file
 import std.io.print
+import std.io.stream
 
 fn print_usage() {
     println("Usage: fq [file] <query>")
@@ -104,7 +105,7 @@ pub fn main() i32 {
         return 0
     }
 
-    let file = open_file(file_path, FileMode.Read) match {
+    let file = open(file_path, FileMode.Read) match {
         Ok(f) => move f
         Err(_) => {
             print("fq: cannot open ")
@@ -113,7 +114,7 @@ pub fn main() i32 {
         }
     }
     const parsed = parse_json(file.reader())
-    close_file(file)
+    file.close()
 
     if parsed.is_err() {
         print("fq: failed to parse JSON: ")

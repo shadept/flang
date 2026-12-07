@@ -9,11 +9,13 @@
 //                         reports min/avg/max on stderr
 //   -n, --iterations N    iteration count for --time (default 1)
 
+import std.allocator
 import std.collections.list
 import std.conv
 import std.env
 import std.io.file
 import std.io.print
+import std.io.stream
 import std.option
 import std.result
 import std.string
@@ -84,7 +86,7 @@ pub fn main() i32 {
 }
 
 fn read_source(path: String) OwnedString? {
-    let file = open_file(path, FileMode.Read) match {
+    let src = open(path, FileMode.Read, Encoding.Utf8) match {
         Ok(v) => move v
         Err(_) => {
             const msg = $"cst_explorer: cannot open `{path}`"
@@ -93,15 +95,17 @@ fn read_source(path: String) OwnedString? {
             return null
         }
     }
-    const read_result = read_all(&file)
-    close_file(file)
-    if read_result.is_err() {
-        const msg = $"cst_explorer: read failed `{path}`"
-        defer msg.deinit()
-        println(msg.view())
-        return null
+    const read_result = src.read_all(1 << 30, context.allocator).await()
+    src.close()
+    return read_result match {
+        Ok(text) => Some(move text)
+        Err(_) => {
+            const msg = $"cst_explorer: read failed `{path}`"
+            defer msg.deinit()
+            println(msg.view())
+            null
+        }
     }
-    return Some(read_result.unwrap())
 }
 
 fn print_usage() {
@@ -262,8 +266,8 @@ fn run_timing(path: String, iterations: usize) i32 {
 }
 
 fn eprintln(line: String) {
-    const _r1 = stderr.write(line)
-    const _r2 = stderr.write("\n")
+    const _r1 = stderr.write_all(line.as_raw_bytes()).await()
+    const _r2 = stderr.write_all("\n".as_raw_bytes()).await()
 }
 
 fn print_timing_banner(

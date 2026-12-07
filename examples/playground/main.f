@@ -1,7 +1,9 @@
+import std.allocator
 import std.char
 import std.derive
 import std.io.file
 import std.io.print
+import std.io.stream
 import std.iter
 import std.rc
 import std.result
@@ -15,13 +17,10 @@ type Vector2 = struct {
 #derive(Vector2, eq, clone, debug, hash)
 
 pub fn main() i32 {
-    const file = open_file("test.f", FileMode.Read).except("Failed to open file")
-    defer close_file(file).except("Failed to close file")
+    let file = open("test.f", FileMode.Read, Encoding.Utf8).except("Failed to open file")
+    defer file.close()
 
-    print("Open fd: ")
-    println(file.handle.fd)
-
-    const content = file.read_all().except("Failed to read file")
+    const content = file.read_all(1 << 20, context.allocator).await().except("Failed to read file")
     defer content.deinit()
 
     print("File size: ")

@@ -2,10 +2,13 @@
 // `flang_core.Diagnostic`. The analysis pipeline itself is `flang_driver`; this is just the CLI's
 // I/O and rendering edge.
 
+import std.allocator
 import std.collections.dict
 import std.collections.list
 import std.env
 import std.io.file
+import std.io.stream
+import std.io.types
 import std.option
 import std.result
 import std.string
@@ -15,11 +18,13 @@ import flang_core.diagnostic
 import flang_core.line_index
 import flang_core.render
 
-// Read a source file whole.
-pub fn read_source(path: String) Result(OwnedString, FileError) {
-    let file = open_file(path, FileMode.Read)?
-    defer close_file(file)
-    return read_all(&file)
+const MAX_SOURCE_BYTES: usize = 1 << 30
+
+// Read a source file whole. Sources are UTF-8: a file that is not fails with `InvalidText`.
+pub fn read_source(path: String) Result(OwnedString, IoError) {
+    let src = open(path, FileMode.Read, Encoding.Utf8)?
+    defer src.close()
+    return src.read_all(MAX_SOURCE_BYTES, context.allocator).await()
 }
 
 // ── diagnostic rendering (terminal) ────────────────────────────────────
@@ -103,5 +108,5 @@ pub fn render_project_diagnostics(
 
 // Diagnostics go to stderr, build progress to stdout, so either can be redirected alone.
 fn write_err(text: String) {
-    const _r = write(&stderr, text)
+    const _r = stderr.write_all(text.as_raw_bytes()).await()
 }
