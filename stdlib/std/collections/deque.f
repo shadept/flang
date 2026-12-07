@@ -15,7 +15,7 @@ import std.test
 // and `deinit` take one as their last argument, and the same allocator must be passed every time. A
 // zero-initialised value is a valid empty deque. Elements are owned: `deinit` deinits each.
 pub type UnmanagedDeque(T) = struct {
-    owned mem: Memory
+    mem: Memory
     head: usize // index of the front element when len > 0
     len: usize
 }
@@ -83,9 +83,9 @@ fn reserve(self: &UnmanagedDeque($T), required: usize, allocator: &Allocator) {
 
     // The live window moves in logical order, flattened to start at index 0.
     const first = if self.head + self.len <= cap { self.len } else { cap - self.head }
-    move_to(slice_from_raw_parts((self.mem.ptr as &T) + self.head, first), slots[0..first])
+    relocate(slice_from_raw_parts((self.mem.ptr as &T) + self.head, first), slots[0..first])
     const second = self.len - first
-    move_to(slice_from_raw_parts(self.mem.ptr as &T, second), slots[first..first + second])
+    relocate(slice_from_raw_parts(self.mem.ptr as &T, second), slots[first..first + second])
     allocator.dealloc(replace(&self.mem, fresh))
     self.head = 0
 }
@@ -103,9 +103,7 @@ pub fn capacity(self: &UnmanagedDeque($T)) usize {
 // allocation fails.
 pub fn push_back(self: &UnmanagedDeque($T), value: move T, allocator: &Allocator) {
     self.reserve(self.len + 1, allocator)
-    const tail = (self.head + self.len) % self.capacity()
-    const slot: &T = (self.mem.ptr as &T) + tail
-    slot.* = move value
+    fill_slot(&self.mem, (self.head + self.len) % self.capacity(), value)
     self.len = self.len + 1
 }
 
@@ -115,8 +113,7 @@ pub fn push_front(self: &UnmanagedDeque($T), value: move T, allocator: &Allocato
     self.reserve(self.len + 1, allocator)
     // Wrap backwards. Adding cap-1 then mod cap avoids underflow on usize.
     self.head = (self.head + self.capacity() - 1) % self.capacity()
-    const slot: &T = (self.mem.ptr as &T) + self.head
-    slot.* = move value
+    fill_slot(&self.mem, self.head, value)
     self.len = self.len + 1
 }
 
@@ -124,7 +121,7 @@ pub fn push_front(self: &UnmanagedDeque($T), value: move T, allocator: &Allocato
 pub fn deinit(self: move UnmanagedDeque($T), allocator: &Allocator) {
     const cap = self.capacity()
     for i in 0..self.len {
-        let v = move ((self.mem.ptr as &T) + ((self.head + i) % cap)).*
+        const v: T = take_slot(&self.mem, (self.head + i) % cap)
         release(v)
     }
     allocator.dealloc(self.mem)
@@ -144,7 +141,7 @@ pub fn pop_front(self: &UnmanagedDeque($T)) T? {
     if self.len == 0 {
         return null
     }
-    const v = move ((self.mem.ptr as &T) + self.head).*
+    const v: T = take_slot(&self.mem, self.head)
     self.head = (self.head + 1) % self.capacity()
     self.len = self.len - 1
     return Some(move v)

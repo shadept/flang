@@ -4,6 +4,8 @@
 // A value of reference type calls through its referent's op_call: a `&Counter` parameter, and a
 // trailing lambda's parameter of generic type `&Arms(R)` whose `R` only a later handler fixes.
 
+import std.option
+
 type Counter = struct { n: i32 }
 
 fn op_call(self: &Counter, by: i32) i32 {
@@ -21,20 +23,19 @@ type Event = enum {
 }
 
 type Arms(R) = struct {
-    result: R
+    result: R?
     done: bool
 }
 
 fn first_arm(body: fn(&Arms($R))) R {
-    let a: Arms(R)
-    a.done = false
+    let a = Arms(R) { result = null, done = false }
     body(&a)
-    return move a.result
+    return a.result.unwrap()
 }
 
 fn op_call(self: &Arms($R), value: i32, handler: $F) where F: fn(i32) R {
     if !self.done {
-        self.result = handler(value)
+        install(&self.result, Some(handler(value)))
         self.done = true
     }
 }

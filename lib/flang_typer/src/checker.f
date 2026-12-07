@@ -4312,9 +4312,109 @@ fn check_one_decl(self: &Checker, decl: &Decl, tests: bool) {
                 check_test_body(self, &td)
             }
         }
+        Type(td) => check_owned_fields(self, &td)
         // Consts were pinned in phase 2.5 (`check_module_constants`).
         _ => {}
     }
+}
+
+// `owned` claims a resource the value releases; a reference only borrows (RFC-050). Runs once every
+// body is resolved, so a by-value field of another struct is walked in full.
+fn check_owned_fields(self: &Checker, td: &TypeDecl) {
+    if self.current_module.is_none() {
+        return
+    }
+    const fqn = $"{self.current_module.unwrap()}.{td.name}"
+    defer fqn.deinit()
+    const id = self.nominals.by_fqn.get(fqn.view()) ?? return
+    self.nominals.get(id).* match {
+        NomStruct(sd) => {
+            for &f in sd.fields {
+                if !f.owned {
+                    continue
+                }
+                if ty_holds_ref(self, f.ty) {
+                    push_diag_e(
+                        self,
+                        f.decl_span,
+                        E_OWNED_REFERENCE,
+                        $"field `{f.name}` is `owned` but holds a reference, and a reference never owns: hold it as a plain field and add a `NoCopy`, or own the storage through a `Buffer`",
+                    )
+                    continue
+                }
+                if !ty_copyable(self, f.ty) {
+                    push_diag_w(
+                        self,
+                        f.decl_span,
+                        W_REDUNDANT_OWNED,
+                        $"`owned` on field `{f.name}` changes nothing: its type is already not copyable - drop the qualifier",
+                    )
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn ty_holds_ref(self: &Checker, t: Ty) bool {
+    let seen: Set(NominalId) = set()
+    defer seen.deinit()
+    return ty_reaches_ref(self, t, &seen)
+}
+
+// Whether a value of `t` carries a reference by value: directly, in an element, a type argument, or
+// a field or payload of a nominal.
+fn ty_reaches_ref(self: &Checker, t: Ty, seen: &Set(NominalId)) bool {
+    return ty_node(self, self.engine.resolve(t)) match {
+        NRef(_) => true
+        NArray(a) => ty_reaches_ref(self, a.elem, seen)
+        NTuple(span) => span_reaches_ref(self, span, seen)
+        NNominal(nn) => span_reaches_ref(self, nn.args, seen)
+            or nominal_reaches_ref(self, nn.id, seen)
+        _ => false
+    }
+}
+
+fn span_reaches_ref(self: &Checker, span: ChildSpan, seen: &Set(NominalId)) bool {
+    for i in 0..span.len {
+        if ty_reaches_ref(self, self.engine.interner.child_at(span, i), seen) {
+            return true
+        }
+    }
+    return false
+}
+
+fn nominal_reaches_ref(self: &Checker, id: NominalId, seen: &Set(NominalId)) bool {
+    if seen.contains(id) {
+        return false
+    }
+    seen.add(id)
+    self.nominals.get(id).* match {
+        NomStruct(sd) => {
+            for &f in sd.fields {
+                if ty_reaches_ref(self, f.ty, seen) {
+                    return true
+                }
+            }
+        }
+        NomEnum(ed) => {
+            for &vd in ed.variants {
+                if span_of_tys_reaches_ref(self, vd.payloads, seen) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+fn span_of_tys_reaches_ref(self: &Checker, tys: Ty[], seen: &Set(NominalId)) bool {
+    for t in tys {
+        if ty_reaches_ref(self, t, seen) {
+            return true
+        }
+    }
+    return false
 }
 
 // A `test {}` block is a void body with no parameters and no name to return through. It gets a
@@ -16341,8 +16441,7 @@ fn own_no_place(self: &Checker, p: &OwnPass, span: SourceSpan, why: String) bool
 
 // Moving a field out, spelled `move b.f` or handed to a `move` parameter, takes the rights of
 // writing one (E2127) and a base the function owns: a value reached through a reference, or a
-// parameter without `move`, keeps its fields. The exception is a place reached through an `owned`
-// field of a type this module declares.
+// parameter without `move`, keeps its fields.
 fn own_field_move(self: &Checker, p: &OwnPass, ma: &MemberAccessExpr, e: &Expr) bool {
     const node = self.node_of(ma.span)
     const elsewhere = field_owner_elsewhere(self, ma)
@@ -16360,9 +16459,6 @@ fn own_field_move(self: &Checker, p: &OwnPass, ma: &MemberAccessExpr, e: &Expr) 
     }
     if own_owned_base(self, p, ma.receiver) {
         own_mark_member(self, p, ma)
-        return true
-    }
-    if own_through_owned_field(self, e) {
         return true
     }
     if !own_claim(p, node) {
@@ -16467,10 +16563,9 @@ fn own_forget_empty(p: &OwnPass, decl: NodeId) {
     }
 }
 
-// A move through an element or a dereference: storage the checker cannot see the end of. The module
-// that declares a type may take out of its `owned` fields - the storage it releases, and the
-// scoped-mutability right that already lets it store into them - and nobody else may, or a lent
-// reference would be a way to take ownership of what it points at (E2125).
+// A move through an element or a dereference: storage the checker cannot see the end of, so nothing
+// may take out of it, or a lent reference would be a way to take ownership of what it points at
+// (E2125).
 fn own_move_storage(self: &Checker, p: &OwnPass, e: &Expr, why: String) bool {
     // `slot.*` of a `&move` parameter: the value leaves, and the slot is empty until it is refilled
     // (E2137 at the exit that finds it still empty).
@@ -16481,110 +16576,7 @@ fn own_move_storage(self: &Checker, p: &OwnPass, e: &Expr, why: String) bool {
         }
         None => {}
     }
-    if own_through_owned_field(self, e) {
-        return true
-    }
     return own_no_place(self, p, expr_span(e), why)
-}
-
-// Whether the place `e` names is reached through an `owned` or `Memory` field of a type this module
-// declares.
-// Follows the base chain a container writes: `(self.entries + i).key`, `self.ptr[i]`, `(p + n).*`,
-// `self.mem.view()[a..b]`.
-fn own_through_owned_field(self: &Checker, e: &Expr) bool {
-    return e.* match {
-        MemberAccess(ma) => own_owned_field_here(self, &ma)
-            or own_through_owned_field(self, ma.receiver)
-        Index(ix) => own_through_owned_field(self, ix.receiver)
-        Dereference(d) => own_through_owned_field(self, d.operand)
-        Binary(b) => own_through_owned_field(self, b.lhs) or own_through_owned_field(self, b.rhs)
-        Cast(c) => own_through_owned_field(self, c.operand)
-        AddressOf(a) => own_through_owned_field(self, a.operand)
-        Call(c) => own_storage_of(&c) match {
-            Some(ptr) => own_through_owned_field(self, ptr)
-            None => false
-        }
-        _ => false
-    }
-}
-
-// The storage a slice-building call spans: the pointer of `slice_from_raw_parts(ptr, len)`, or the
-// block of `m.as_slice()` / `as_slice(&m)`.
-fn own_storage_of(c: &CallExpr) &Expr? {
-    const raw = own_raw_parts_of(c)
-    if raw.is_some() {
-        return raw
-    }
-    return c.callee.* match {
-        MemberAccess(ma) => if ma.member == "as_slice"
-            and c.args.len == 0 { Some(ma.receiver) } else { null }
-        Identifier(id) => if id.name == "as_slice" and c.args.len == 1 {
-            c.args[0] match {
-                Positional(e) => Some(e)
-                Named(_) => null
-            }
-        } else {
-            null
-        }
-        _ => null
-    }
-}
-
-fn own_raw_parts_of(c: &CallExpr) &Expr? {
-    const named = c.callee.* match {
-        Identifier(id) => id.name == "slice_from_raw_parts"
-        _ => false
-    }
-    if !named or c.args.len != 2 {
-        return null
-    }
-    return c.args[0] match {
-        Positional(e) => Some(e)
-        Named(_) => null
-    }
-}
-
-// An `owned` field, or a `Memory` one, of a type declared in the module being checked: storage the
-// type releases, which is what grants taking out of it through a reference. A plain field follows
-// rule 3 instead.
-fn own_owned_field_here(self: &Checker, ma: &MemberAccessExpr) bool {
-    if field_owner_elsewhere(self, ma).is_some() {
-        return false
-    }
-    return own_field_of_nominal(self, ma) or own_memory_field(self, ma)
-}
-
-// Whether `ma` reads a field holding a `Memory` (RFC-043), the storage owner of a container.
-fn own_memory_field(self: &Checker, ma: &MemberAccessExpr) bool {
-    const t = own_type(self, ma.span)
-    if t.is_none() {
-        return false
-    }
-    const id = self.nominals.by_fqn.get(FQN_MEMORY)
-    return id.is_some() and ty_node(self, self.engine.resolve(t.unwrap())) match {
-        NNominal(nn) => nn.id == id.unwrap()
-        _ => false
-    }
-}
-
-// Whether `ma` reads a declared `owned` field rather than a plain one, a method or an `op_deref`
-// hop.
-fn own_field_of_nominal(self: &Checker, ma: &MemberAccessExpr) bool {
-    const recv = own_type(self, expr_span(ma.receiver))
-    if recv.is_none() {
-        return false
-    }
-    const nid = ty_node(self, peel_refs(self, recv.unwrap())) match {
-        NNominal(nn) => Some(nn.id)
-        _ => null
-    }
-    if nid.is_none() {
-        return false
-    }
-    return self.nominals.get(nid.unwrap()).* match {
-        NomStruct(sd) => struct_field_owned(&sd, ma.member)
-        _ => false
-    }
 }
 
 // `return move x`: a returned binding can only move. A note, not a warning - the marker is
@@ -16828,14 +16820,14 @@ fn is_move_to(self: &Checker, id: u32) bool {
 // `move_to`'s source: a non-copyable element leaves it, so it is held to the rule `move` is.
 fn own_relocate(self: &Checker, p: &OwnPass, src: &Expr) {
     own_expr(self, p, src, OwnSlot.Read)
-    if own_slice_elem_copyable(self, expr_span(src)) or own_through_owned_field(self, src) {
+    if own_slice_elem_copyable(self, expr_span(src)) {
         return
     }
     own_no_place(
         self,
         p,
         expr_span(src),
-        "`move_to` takes non-copyable elements only out of an `owned` or `Memory` field this module declares",
+        "`move_to` cannot take non-copyable elements out of a slice - `relocate` moves a container's own storage",
     )
 }
 
@@ -17196,12 +17188,52 @@ fn own_assign(self: &Checker, p: &OwnPass, a: &AssignmentExpr) {
     if set_index {
         return
     }
+    if own_store_through_ref(self, p, a.lhs) {
+        own_store_error(self, p, a)
+        return
+    }
     a.lhs.* match {
         Identifier(id) => own_assign_binding(self, p, &id, a.span)
         MemberAccess(ma) => own_assign_field(self, p, &ma, a.span)
         Dereference(_) => own_assign_deref(self, p, a.lhs)
         _ => own_expr(self, p, a.lhs, OwnSlot.Read)
     }
+}
+
+// A non-copyable value stored with `=` through a reference overwrites whatever the slot holds,
+// which nothing here can see the liveness of (RFC-050).
+fn own_store_through_ref(self: &Checker, p: &OwnPass, lhs: &Expr) bool {
+    if own_is_copyable(self, expr_span(lhs)) {
+        return false
+    }
+    if own_slot_root(self, p, lhs).is_some() {
+        return false
+    }
+    return own_reaches_through_ref(self, lhs)
+}
+
+fn own_reaches_through_ref(self: &Checker, e: &Expr) bool {
+    return e.* match {
+        Dereference(_) => true
+        MemberAccess(ma) => own_is_ref(self, expr_span(ma.receiver))
+            or own_reaches_through_ref(self, ma.receiver)
+        Index(ix) => !own_is_array(self, ix.receiver) or own_reaches_through_ref(self, ix.receiver)
+        _ => false
+    }
+}
+
+fn own_store_error(self: &Checker, p: &OwnPass, a: &AssignmentExpr) {
+    own_expr(self, p, a.lhs, OwnSlot.Read)
+    if !own_claim(p, self.node_of(a.span)) {
+        return
+    }
+    let sb = string_builder(160)
+    defer sb.deinit()
+    sb.append(
+        "a non-copyable value is stored through a reference, overwriting what the slot holds - `install` releases the old value, `replace` hands it back",
+    )
+    own_blame(self, expr_span(a.lhs), &sb)
+    own_report(self, a.span, E_ASSIGN_OVER_LIVE, sb.to_string())
 }
 
 // `slot.* = value` puts a value back into a `&move` parameter, which is what the take obliges. Any
@@ -19088,7 +19120,6 @@ pub fn check_all(
         out_paths.push(from_view(fp.view()))
     }
 
-    self.results.reset_side_tables()
     // What the next demand starts from: every definition at the id it holds, bodies included - the
     // declared and generated names, the anonymous records the intern map still cites, the closure
     // environments the next `begin_demand` retires. The snapshot keeps the original; the checker

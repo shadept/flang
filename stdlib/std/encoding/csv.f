@@ -307,10 +307,10 @@ pub fn csv_decoder_init(
 ) {
     self.reader = r
     self.options = options
-    self.headers = list(16, allocator)
-    self.header_buf = string_builder(256, allocator)
-    self.field_buf = string_builder(4096, allocator)
-    self.spans = list(64, allocator)
+    install(&self.headers, list(16, allocator))
+    install(&self.header_buf, string_builder(256, allocator))
+    install(&self.field_buf, string_builder(4096, allocator))
+    install(&self.spans, list(64, allocator))
 }
 
 fn fill_decoder_chunk(self: &CsvDecoder) {
@@ -863,8 +863,8 @@ pub fn csv_reader_init(
     allocator: &Allocator = context.allocator,
 ) {
     self.options = options
-    self.buffer = string_builder(4096, allocator)
-    self.headers = list(16, allocator)
+    install(&self.buffer, string_builder(4096, allocator))
+    install(&self.headers, list(16, allocator))
 
     // Read entire input into buffer
     let chunk: [u8; 4096] = [0; 4096]
@@ -1038,7 +1038,7 @@ fn parse_all(self: &CsvReader) {
         pos = pos + chunk_size
     }
 
-    self.rows = move rows
+    install(&self.rows, rows)
 }
 
 // Extract a field value from the buffer between start and end. Strips surrounding quotes and

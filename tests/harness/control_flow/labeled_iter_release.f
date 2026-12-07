@@ -4,8 +4,9 @@
 // `break outer` and `continue outer` release the iterators of the loops they leave, once each;
 // `continue outer` keeps the outer loop's own.
 type Bag = struct {
-    owned released: &i32
+    released: &i32
     n: i32
+    __unique: NoCopy
 }
 
 type BagIter = struct {
@@ -14,6 +15,7 @@ type BagIter = struct {
 
 pub fn deinit(self: move Bag) {
     self.released.* = self.released.* + 1
+    leak(self)
 }
 
 fn iter(self: &Bag) BagIter {
@@ -29,7 +31,7 @@ fn next(self: &BagIter) i32? {
 }
 
 fn bag(released: &i32, n: i32) Bag {
-    return Bag { released = released, n = n }
+    return Bag { released = released, n = n, __unique = no_copy() }
 }
 
 pub fn main() i32 {

@@ -25,7 +25,8 @@ import std.test
 // A Channel carries values of type `T` between tasks. Tasks share it by reference; its owner
 // releases it with `deinit` once no task uses it.
 pub type Channel(T) = struct {
-    owned __state: &ChannelState(T)
+    // One `ChannelState`: a block of its own, so its address stays fixed for waiters.
+    __state: Buffer(ChannelState(T))
 }
 
 // RecvError is why a receive failed.
@@ -99,8 +100,8 @@ type WaitStatus = enum {
 // the sender waits.
 type SendWaiter(T) = struct {
     coroutine: &Coroutine
-    // The value being sent, still in the sender's frame; a receiver moves it out.
-    owned value: &T
+    // The value being sent, in the sender's frame. A receiver takes it, leaving `None`.
+    value: &Option(T)
     status: WaitStatus
     next: &SendWaiter(T)?
     // The select arm the sender waits in, or null for a plain send.
@@ -111,8 +112,8 @@ type SendWaiter(T) = struct {
 // waits.
 type RecvWaiter(T) = struct {
     coroutine: &Coroutine
-    // Where a sender stores the value, in the receiver's frame.
-    owned slot: &T
+    // Where a sender puts the value, in the receiver's frame; `None` until then.
+    slot: &Option(T)
     status: WaitStatus
     next: &RecvWaiter(T)?
     // The select arm the receiver waits in, or null for a plain receive.
@@ -133,8 +134,12 @@ type ChannelState(T) = struct {
 // Returns a channel holding up to `capacity` values, its memory from `allocator`. A capacity of
 // zero makes every send wait for a receiver.
 pub fn channel(capacity: usize = 0, allocator: &Allocator = context.allocator) Channel($T) {
-    const state = box(
-        allocator,
+    const block = allocator.alloc(size_of(ChannelState(T)), align_of(ChannelState(T)))
+        .expect("channel: allocation failed")
+    const state: Buffer(ChannelState(T)) = typed(block)
+    fill_slot(
+        &state,
+        0,
         ChannelState(T) {
             buffer = deque(capacity, allocator),
             cap = capacity,
@@ -144,7 +149,7 @@ pub fn channel(capacity: usize = 0, allocator: &Allocator = context.allocator) C
             allocator = allocator,
         },
     )
-    return .{ __state = state }
+    return .{ __state = move state }
 }
 
 // Returns an operation that sends `value` on the channel when awaited.
@@ -163,13 +168,13 @@ pub fn recv(self: &Channel($T)) RecvOp(T) {
 // Returns `Err(Full(value))` if neither is possible and `Err(Closed(value))` if the channel is
 // closed.
 pub fn try_send(self: &Channel($T), value: move T) Result((), TrySendError(T)) {
-    const s = self.__state
+    const s = self.__state.ptr
     if s.closed {
         return Err(TrySendError.Closed(move value))
     }
     take_receiver(s) match {
         Some(r) => {
-            r.slot.* = move value
+            leak(replace(r.slot, Some(move value)))
             r.status = WaitStatus.Done
             r.coroutine.wake()
             return Ok(())
@@ -189,12 +194,12 @@ pub fn try_send(self: &Channel($T), value: move T) Result((), TrySendError(T)) {
 // Returns `Err(Empty)` if no value is ready and the channel is open, and `Err(Closed)` once it is
 // closed and holds no more values.
 pub fn try_recv(self: &Channel($T)) Result(T, TryRecvError) {
-    const s = self.__state
+    const s = self.__state.ptr
     s.buffer.pop_front() match {
         Some(v) => {
             take_sender(s) match {
                 Some(w) => {
-                    s.buffer.push_back(w.value.*)
+                    s.buffer.push_back(replace(w.value, null).unwrap())
                     w.status = WaitStatus.Done
                     w.coroutine.wake()
                 }
@@ -206,7 +211,7 @@ pub fn try_recv(self: &Channel($T)) Result(T, TryRecvError) {
     }
     take_sender(s) match {
         Some(w) => {
-            const v = move w.value.*
+            const v = replace(w.value, null).unwrap()
             w.status = WaitStatus.Done
             w.coroutine.wake()
             return Ok(move v)
@@ -242,31 +247,27 @@ pub fn await(self: move SendOp($T)) Result((), SendError(T)) {
         Some(c) => c
         None => panic("send: outside a concurrent scope")
     }
+    let slot: T? = Some(move value)
     let w = SendWaiter(T) {
         coroutine = me,
-        value = &value,
+        value = &slot,
         status = WaitStatus.Waiting,
         next = null,
         arm = null,
     }
-    add_sender(ch.__state, &w)
+    add_sender(ch.__state.ptr, &w)
     loop {
         park()
         w.status match {
             Done => {
-                leak(w)
-                leak(value)
+                release(slot)
                 return Ok(())
             }
-            Closed => {
-                leak(w)
-                return Err(SendError.Closed(move value))
-            }
+            Closed => return Err(SendError.Closed(slot.unwrap()))
             Waiting => {
                 if context.job.is_cancelled() {
-                    remove_sender(ch.__state, &w)
-                    leak(w)
-                    return Err(SendError.Cancelled(move value))
+                    remove_sender(ch.__state.ptr, &w)
+                    return Err(SendError.Cancelled(slot.unwrap()))
                 }
             }
         }
@@ -296,7 +297,7 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
         Some(c) => c
         None => panic("recv: outside a concurrent scope")
     }
-    let received: T
+    let received: T? = null
     let w = RecvWaiter(T) {
         coroutine = me,
         slot = &received,
@@ -304,24 +305,19 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
         next = null,
         arm = null,
     }
-    add_receiver(ch.__state, &w)
+    add_receiver(ch.__state.ptr, &w)
     loop {
         park()
         w.status match {
-            Done => {
-                leak(w)
-                return Ok(move received)
-            }
+            Done => return Ok(received.unwrap())
             Closed => {
-                leak(w)
-                leak(received)
+                release(received)
                 return Err(RecvError.Closed)
             }
             Waiting => {
                 if context.job.is_cancelled() {
-                    remove_receiver(ch.__state, &w)
-                    leak(w)
-                    leak(received)
+                    remove_receiver(ch.__state.ptr, &w)
+                    release(received)
                     return Err(RecvError.Cancelled)
                 }
             }
@@ -332,7 +328,7 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
 // Closes the channel. Waiting receivers fail with `Closed`; waiting senders fail with `Closed` and
 // get their value back. Does nothing if the channel is already closed.
 pub fn close(self: &Channel($T)) {
-    const s = self.__state
+    const s = self.__state.ptr
     if s.closed {
         return
     }
@@ -359,14 +355,14 @@ pub fn close(self: &Channel($T)) {
 //
 // Panics if a task is still waiting on the channel.
 pub fn deinit(self: move Channel($T)) {
-    if self.__state.senders.is_some() or self.__state.receivers.is_some() {
+    const s = self.__state.ptr
+    if s.senders.is_some() or s.receivers.is_some() {
         panic("channel: released while a task waits on it")
     }
-    let state = move self.__state.*
-    const allocator = state.allocator
+    const allocator = s.allocator
+    const state: ChannelState(T) = take_slot(&self.__state, 0)
     state.buffer.deinit()
-    free(allocator, self.__state)
-    leak(self)
+    allocator.dealloc(untyped(self.__state))
 }
 
 // Registers a select arm that receives from the channel. Its handler takes what `.await()` on the
@@ -405,17 +401,20 @@ where F: #scoped fn(move Result(T, RecvError)) R {
     }
     const arm = self.__wait(size_of(RecvArm(T, F, R)), align_of(RecvArm(T, F, R)), ops)
     const a = arm.__record as &RecvArm(T, F, R)
-    a.channel = ch
-    a.handler = move handler
-    a.out = self.__result
-    a.waiter = RecvWaiter(T) {
-        coroutine = current_coroutine().unwrap(),
-        slot = &a.received,
-        status = WaitStatus.Waiting,
-        next = null,
-        arm = Some(arm),
-    }
-    add_receiver(ch.__state, &a.waiter)
+    arm.__fill(RecvArm(T, F, R) {
+        waiter = RecvWaiter(T) {
+            coroutine = current_coroutine().unwrap(),
+            slot = &a.received,
+            status = WaitStatus.Waiting,
+            next = null,
+            arm = Some(arm),
+        },
+        received = null,
+        channel = ch,
+        handler = move handler,
+        out = self.__result,
+    })
+    add_receiver(ch.__state.ptr, &a.waiter)
 }
 
 // Registers a select arm that sends the operation's value. Its handler takes what `.await()` on the
@@ -457,47 +456,49 @@ where F: #scoped fn(move Result((), SendError(T))) R {
     }
     const arm = self.__wait(size_of(SendArm(T, F, R)), align_of(SendArm(T, F, R)), ops)
     const a = arm.__record as &SendArm(T, F, R)
-    a.value = move value
-    a.channel = ch
-    a.handler = move handler
-    a.out = self.__result
-    a.waiter = SendWaiter(T) {
-        coroutine = current_coroutine().unwrap(),
-        value = &a.value,
-        status = WaitStatus.Waiting,
-        next = null,
-        arm = Some(arm),
-    }
-    add_sender(ch.__state, &a.waiter)
+    arm.__fill(SendArm(T, F, R) {
+        waiter = SendWaiter(T) {
+            coroutine = current_coroutine().unwrap(),
+            value = &a.value,
+            status = WaitStatus.Waiting,
+            next = null,
+            arm = Some(arm),
+        },
+        value = Some(move value),
+        channel = ch,
+        handler = move handler,
+        out = self.__result,
+    })
+    add_sender(ch.__state.ptr, &a.waiter)
 }
 
 // RecvArm is a select's arm waiting to receive.
 type RecvArm(T, F, R) = struct {
     waiter: RecvWaiter(T)
-    received: T
+    received: T?
     channel: &Channel(T)
     handler: F
-    out: &R
+    out: &Option(R)
 }
 
 // SendArm is a select's arm waiting to send.
 type SendArm(T, F, R) = struct {
     waiter: SendWaiter(T)
-    // The value being sent, until a receiver moves it out.
-    value: T
+    // The value being sent, until a receiver takes it; the waiter only points at it.
+    value: T?
     channel: &Channel(T)
     handler: F
-    out: &R
+    out: &Option(R)
 }
 
 fn withdraw(self: &RecvArm($T, $F, $R)) {
-    remove_receiver(self.channel.__state, &self.waiter)
+    remove_receiver(self.channel.__state.ptr, &self.waiter)
 }
 
 fn finish(self: &RecvArm($T, $F, $R), cancelled: bool) where F: fn(move Result(T, RecvError)) R {
-    remove_receiver(self.channel.__state, &self.waiter)
+    remove_receiver(self.channel.__state.ptr, &self.waiter)
     const outcome = self.outcome(cancelled)
-    self.out.* = self.handler(outcome)
+    leak(replace(self.out, Some(self.handler(outcome))))
 }
 
 fn outcome(self: &RecvArm($T, $F, $R), cancelled: bool) Result(T, RecvError) {
@@ -505,31 +506,31 @@ fn outcome(self: &RecvArm($T, $F, $R), cancelled: bool) Result(T, RecvError) {
         return Err(RecvError.Cancelled)
     }
     return self.waiter.status match {
-        Done => Ok(move self.waiter.slot.*)
+        Done => Ok(replace(self.waiter.slot, null).unwrap())
         Closed => Err(RecvError.Closed)
         Waiting => panic("select: a receive won without completing")
     }
 }
 
 fn withdraw(self: &SendArm($T, $F, $R)) {
-    remove_sender(self.channel.__state, &self.waiter)
-    release(self.waiter.value.*)
+    remove_sender(self.channel.__state.ptr, &self.waiter)
+    release(replace(self.waiter.value, null))
 }
 
 fn finish(self: &SendArm($T, $F, $R), cancelled: bool)
 where F: fn(move Result((), SendError(T))) R {
-    remove_sender(self.channel.__state, &self.waiter)
+    remove_sender(self.channel.__state.ptr, &self.waiter)
     const outcome = self.outcome(cancelled)
-    self.out.* = self.handler(outcome)
+    leak(replace(self.out, Some(self.handler(outcome))))
 }
 
 fn outcome(self: &SendArm($T, $F, $R), cancelled: bool) Result((), SendError(T)) {
     if cancelled {
-        return Err(SendError.Cancelled(move self.waiter.value.*))
+        return Err(SendError.Cancelled(replace(self.waiter.value, null).unwrap()))
     }
     return self.waiter.status match {
         Done => Ok(())
-        Closed => Err(SendError.Closed(move self.waiter.value.*))
+        Closed => Err(SendError.Closed(replace(self.waiter.value, null).unwrap()))
         Waiting => panic("select: a send won without completing")
     }
 }

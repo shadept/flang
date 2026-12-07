@@ -376,7 +376,7 @@ pub type Block = struct {
 // Used by the const-init wiring in lower.f, which prepends calls to `main`'s entry block after it
 // is built.
 pub fn set_instrs(self: &Block, instrs: move List(Instr)) {
-    self.instrs = move instrs
+    install(&self.instrs, instrs)
 }
 
 // FIR function. `params` carries the SSA-named function parameters; they're in scope across every
@@ -606,7 +606,7 @@ pub fn retain_defined_tests(self: &IrModule, dropped: &Set(String)) {
 
 // Scoped mutability: named once by lowering, when the symbol is known to have been emitted.
 pub fn set_run_test(self: &IrModule, symbol: move OwnedString) {
-    self.run_test = Some(move symbol)
+    install(&self.run_test, Some(move symbol))
 }
 
 pub fn deinit(self: move Function) {
@@ -680,12 +680,10 @@ pub fn fresh_value_id(self: &Function) u32 {
     return id
 }
 
-// Replace the block's terminator. Overwrites whatever was there - callers building a block from
-// scratch start with `Unreachable` and call this once, so the discarded value owns no heap. Pair
-// with `replace_terminator` (below) when the previous terminator may own `BlockTarget` args that
-// need freeing.
+// Replace the block's terminator, releasing the one it held. `replace_terminator` (below) hands the
+// old one back instead.
 pub fn set_terminator(self: &Block, t: move Terminator) {
-    self.terminator = move t
+    install(&self.terminator, t)
 }
 
 // Replace the block's instruction list, returning the prior list so the caller can free its

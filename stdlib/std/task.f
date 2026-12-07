@@ -77,15 +77,16 @@ pub type Scope = struct {
 }
 
 // A Task is a handle to the result of a spawned task. `await` consumes it. A Task that is never
-// awaited is reported by W2006, and its result is dropped, unreleased, when the scope ends. A Task
-// must not be used after its scope has ended.
+// awaited is reported by W2006, and its result is released when the scope ends. A Task must not be
+// used after its scope has ended.
 pub type Task(T) = struct {
-    // Where the task stores its result.
-    owned __result: &T
+    // Where the task stores its result, in the slot the task's arena holds.
+    __result: &Option(T)
     // The task record holding the task, and that record's generation; the pair stops matching once
     // the record is reused.
     __index: u32
     __gen: u64
+    __unique: NoCopy
 }
 
 // The runtime keeps a record for every task and every scope, apart from the handles programs hold.
@@ -116,6 +117,8 @@ type TaskRecord = struct {
     job: &Job
     // Calls the task's function and stores its result in the slot.
     entry: fn(&u8)
+    // Releases what the slot still holds, before the arena holding it is reused.
+    drop: fn(&u8)
     slot: &u8
     // Holds the slot and serves as the task's `temp_allocator`; released with the record.
     arena: &PooledArena
@@ -153,7 +156,7 @@ type TaskSlot(T, F) = struct {
     job: Job
     temp: Allocator
     body: F
-    result: T
+    result: T?
 }
 
 // LaunchSlot holds a launched task's function and the allocator over its arena.
@@ -167,7 +170,7 @@ type LaunchSlot(F) = struct {
 type RootSlot(F, R) = struct {
     start: Start
     body: Option(F)
-    result: R
+    result: R?
 }
 
 // TaskPools holds the task-record table and the free lists of task and scope records. Its memory,
@@ -217,10 +220,10 @@ pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&S
     }
     let root: RootSlot(F, R)
     root.start = start
-    install(&root.body, Some(move body))
+    leak(replace(&root.body, Some(move body)))
     const entry: fn(&u8) = { p: &u8 =>
         const r = p as &RootSlot(F, R)
-        r.result = run_scope(r.start, replace(&r.body, null).unwrap())
+        leak(replace(&r.result, Some(run_scope(r.start, replace(&r.body, null).unwrap()))))
     }
     const c = spawn(entry, &root as &u8)
     run_coroutines()
@@ -233,7 +236,7 @@ pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&S
     if panicked {
         panic("concurrent: a task panicked")
     }
-    return move root.result
+    return root.result.unwrap()
 }
 
 // Starts `body` as a task of the scope, in the scope's default start mode, and returns a handle to
@@ -247,22 +250,24 @@ pub fn spawn(self: &Scope, body: move $F) Task($T) where F: #scoped fn() T {
 // happens before the scope ends.
 pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scoped fn() T {
     const entry: fn(&u8) = { p: &u8 => run_spawned(p as &TaskSlot(T, F)) }
+    const drop: fn(&u8) = { p: &u8 => release(replace(&(p as &TaskSlot(T, F)).result, null)) }
     const arena = acquire_arena()
-    const slot = arena_slot(
+    const slot = arena_place(
         &arena.arena,
-        size_of(TaskSlot(T, F)),
-        align_of(TaskSlot(T, F)),
-    ) as &TaskSlot(T, F)
-    slot.job = Job { parent = Some(&self.__record.job), cancelled = false }
-    slot.temp = allocator(&arena.arena)
-    slot.body = move body
-    const i = add_task(self, &slot.job, entry, slot as &u8, arena, true)
+        TaskSlot(T, F) {
+            job = Job { parent = Some(&self.__record.job), cancelled = false },
+            temp = allocator(&arena.arena),
+            body = move body,
+            result = null,
+        },
+    )
+    const i = add_task(self, &slot.job, entry, drop, slot as &u8, arena, true)
     const gen = task_record(i).gen
     start match {
         Eager => start_task(i)
         Lazy => {}
     }
-    return .{ __result = &slot.result, __index = i, __gen = gen }
+    return .{ __result = &slot.result, __index = i, __gen = gen, __unique = no_copy() }
 }
 
 // Starts `body` as a task of the scope that has no result. The task is runnable at once, whatever
@@ -270,20 +275,19 @@ pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scope
 pub fn launch(self: &Scope, body: move $F) where F: #scoped fn() {
     const entry: fn(&u8) = { p: &u8 => run_launched(p as &LaunchSlot(F)) }
     const arena = acquire_arena()
-    const slot = arena_slot(
+    const slot = arena_place(
         &arena.arena,
-        size_of(LaunchSlot(F)),
-        align_of(LaunchSlot(F)),
-    ) as &LaunchSlot(F)
-    slot.temp = allocator(&arena.arena)
-    slot.body = move body
-    start_task(add_task(self, &self.__record.job, entry, slot as &u8, arena, false))
+        LaunchSlot(F) { temp = allocator(&arena.arena), body = move body },
+    )
+    start_task(add_task(self, &self.__record.job, entry, drop_nothing, slot as &u8, arena, false))
 }
+
+fn drop_nothing(slot: &u8) {}
 
 // The task slot holds its function by value, copied out of the frame that wrote it (RFC-048).
 fn run_spawned(slot: &TaskSlot($T, $F)) where F: fn() T {
     context(job = &slot.job, temp_allocator = &slot.temp) {
-        slot.result = slot.body()
+        leak(replace(&slot.result, Some(slot.body())))
     }
 }
 
@@ -317,7 +321,7 @@ pub fn await(self: move Task($T)) T {
         2 => panic("await: outside a concurrent scope")
         _ => panic("await: the task panicked")
     }
-    const r = move self.__result.*
+    const r = replace(self.__result, null).unwrap()
     free_task(self.__index)
     leak(self)
     return r
@@ -413,7 +417,7 @@ pub fn yield_now() Result((), Cancelled) {
 pub type Selector(R) = struct {
     __select: &Select
     // Where the winning arm's handler stores the select's value.
-    __result: &R
+    __result: &Option(R)
 }
 
 // ArmOps is what a select does with one kind of arm. Each operation takes the arm's record.
@@ -473,7 +477,7 @@ type PooledArena = struct {
 // Panics if the body registers no arm, if an arm registers once the race is decided, or if an arm
 // that cannot complete at once registers outside every scope.
 pub fn select(#it(on) body: move $F) R where F: owned fn(&Selector($R)) {
-    let result: R
+    let result: R? = null
     let state = Select {
         arms = null,
         last = null,
@@ -488,7 +492,7 @@ pub fn select(#it(on) body: move $F) R where F: owned fn(&Selector($R)) {
     state.finish()
     release(body)
     release_arena(state.arena)
-    return move result
+    return result.unwrap()
 }
 
 // Registers a select arm that wins once the task has finished. A lazy task is started. The handler
@@ -517,14 +521,8 @@ pub fn op_call(self: &Selector($R), task: &Task($T), handler: move $F) where F: 
         withdraw = { p: &u8 => (p as &TaskArm(F, R)).withdraw() },
         finish = { p: &u8, cancelled: bool => (p as &TaskArm(F, R)).finish() },
     }
-    const a = self.__wait(
-        size_of(TaskArm(F, R)),
-        align_of(TaskArm(F, R)),
-        ops,
-    ).__record as &TaskArm(F, R)
-    a.index = task.__index
-    a.handler = move handler
-    a.out = self.__result
+    const arm = self.__wait(size_of(TaskArm(F, R)), align_of(TaskArm(F, R)), ops)
+    arm.__fill(TaskArm(F, R) { index = task.__index, handler = move handler, out = self.__result })
     r.awaiter = current_coroutine()
 }
 
@@ -541,7 +539,7 @@ pub fn __won(self: &Selector($R)) bool {
 // Makes `value` the select's value, for an arm that completed while the body runs.
 pub fn __decide(self: &Selector($R), value: move R) {
     self.__select.decided = true
-    self.__result.* = move value
+    leak(replace(self.__result, Some(move value)))
 }
 
 // Adds an arm that waits, with a record of `size` bytes at `align` and the operations `ops`, and
@@ -571,6 +569,14 @@ pub fn __wait(self: &Selector($R), size: usize, align: usize, ops: ArmOps) &Arm 
     return arm
 }
 
+// Moves `record` into the arm's record, which holds nothing yet: `__wait` handed it out of the
+// select's arena, sized for `record`.
+pub fn __fill(self: &Arm, record: move $A) {
+    const m = from_raw(self.__record, size_of(A))
+    fill_slot(&m, 0, record)
+    leak(m)
+}
+
 // Makes the arm the select's winner. Returns false if another arm has already won.
 pub fn __win(self: &Arm) bool {
     const s = self.__select
@@ -585,7 +591,7 @@ pub fn __win(self: &Arm) bool {
 type TaskArm(F, R) = struct {
     index: u32
     handler: F
-    out: &R
+    out: &Option(R)
 }
 
 fn done(self: &TaskArm($F, $R)) bool {
@@ -598,7 +604,7 @@ fn withdraw(self: &TaskArm($F, $R)) {
 
 fn finish(self: &TaskArm($F, $R)) where F: fn() R {
     task_record(self.index).awaiter = null
-    self.out.* = self.handler()
+    leak(replace(self.out, Some(self.handler())))
 }
 
 // Waits for a winner unless the body decided the select, then withdraws every other arm and
@@ -882,6 +888,7 @@ fn add_task(
     scope: &Scope,
     job: &Job,
     entry: fn(&u8),
+    drop: fn(&u8),
     slot: &u8,
     arena: &PooledArena,
     handle: bool,
@@ -895,6 +902,7 @@ fn add_task(
     r.coroutine = null
     r.awaiter = null
     r.entry = entry
+    r.drop = drop
     r.slot = slot
     r.arena = arena
     r.handle = handle
@@ -919,6 +927,7 @@ fn free_task(i: u32) {
     if r.next != NO_TASK {
         task_record(r.next).prev = r.prev
     }
+    r.drop(r.slot)
     release_arena(r.arena)
     release_task(i)
 }
@@ -1055,6 +1064,20 @@ fn pools_allocator() &Allocator {
         Some(a) => a
         None => heap_allocator()
     }
+}
+
+// Moves `value` into fresh memory from `arena` and returns where it lives. The arena owns the
+// bytes; what the value owns is released by whoever ends it.
+fn arena_place(arena: &ArenaAllocator, value: move $T) &T {
+    let a = allocator(arena)
+    const m = alloc(&a, size_of(T), align_of(T)) match {
+        Some(m) => move m
+        None => panic("out of memory for a task")
+    }
+    fill_slot(&m, 0, value)
+    const p = m.ptr as &T
+    leak(m)
+    return p
 }
 
 fn arena_slot(arena: &ArenaAllocator, size: usize, align: usize) &u8 {

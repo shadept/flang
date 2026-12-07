@@ -2,7 +2,7 @@
 //! EXIT: 3
 
 type Owner = struct {
-    owned ptr: &u8
+    owned fd: i32
 }
 
 // `&T` and `T[]` are leaves of the derivation, so neither field makes `Viewer`

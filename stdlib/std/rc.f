@@ -4,13 +4,17 @@
 
 import std.allocator
 import std.atomic
+import std.option
 import std.test
 
-// Reference-counted pointer to a heap-allocated value of type T. Each handle holds one count, so a
-// handle is not copyable: a second one is `retain`, and each gives its count back in `deinit`.
+// Reference-counted pointer to a heap-allocated value of type T. Each handle holds one count, not
+// the block, so a handle is not copyable: a second one is `retain`, and each gives its count back
+// in `deinit`. The count decides when the block goes, which the ownership checker cannot see, so
+// the last handle rebuilds the block's owner from the pointer (RFC-050).
 pub type Rc(T) = struct {
-    owned __inner: &RcInner(T)
+    __inner: &RcInner(T)
     __allocator: &Allocator
+    __unique: NoCopy
 }
 
 // Internal control block: ref count + value, allocated on the heap.
@@ -22,10 +26,26 @@ type RcInner(T) = struct {
 // Create a new Rc wrapping the given value. Allocates an RcInner on the heap.
 pub fn rc(value: move $T, allocator: &Allocator = context.allocator) Rc(T) {
     const alloc = allocator
-    const inner = alloc.new(RcInner(T))
-    inner.ref_count = 1
-    inner.value = move value
-    return .{ __inner = inner, __allocator = allocator }
+    return .{ __inner = new_inner(value, alloc), __allocator = alloc, __unique = no_copy() }
+}
+
+// A control block holding `value` and one count. The block is not owned from here: the count is,
+// and `free_inner` ends it.
+fn new_inner(value: move $T, allocator: &Allocator) &RcInner(T) {
+    const block = allocator.alloc(size_of(RcInner(T)), align_of(RcInner(T)))
+        .expect("rc: allocation failed")
+    fill_slot(&block, 0, RcInner(T) { ref_count = 1, value = move value })
+    const inner = block.ptr as &RcInner(T)
+    leak(block)
+    return inner
+}
+
+// Rebuilds the block the last count kept, releases its value and frees it.
+fn free_inner(inner: &RcInner($T), allocator: &Allocator) {
+    const block = from_raw(inner as &u8, size_of(RcInner(T)))
+    const last: RcInner(T) = take_slot(&block, 0)
+    release(last.value)
+    allocator.dealloc(block)
 }
 
 // Allocate an Rc with zero-initialized value for in-place fill via op_deref.
@@ -34,23 +54,21 @@ pub fn rc_alloc(allocator: &Allocator = context.allocator) Rc($T) {
     const inner = alloc.new(RcInner(T))
     fill(slice_from_raw_parts(inner as &u8, size_of(RcInner(T))), 0u8)
     inner.ref_count = 1
-    return .{ __inner = inner, __allocator = allocator }
+    return .{ __inner = inner, __allocator = allocator, __unique = no_copy() }
 }
 
 // Takes another count on the same value and returns the handle that holds it. `clone` on a handle
 // is not this: it peels through `op_deref` to the value's own `clone`.
 pub fn retain(self: &Rc($T)) Rc(T) {
     self.__inner.ref_count = self.__inner.ref_count + 1
-    return .{ __inner = self.__inner, __allocator = self.__allocator }
+    return .{ __inner = self.__inner, __allocator = self.__allocator, __unique = no_copy() }
 }
 
 // Gives this handle's count back, releasing the value and freeing the block with the last one.
 pub fn deinit(self: move Rc($T)) {
     self.__inner.ref_count = self.__inner.ref_count - 1
     if self.__inner.ref_count == 0 {
-        let val = move self.__inner.value
-        release(val)
-        self.__allocator.free(self.__inner)
+        free_inner(self.__inner, self.__allocator)
     }
     // The count went back above; the handle that held it is spent.
     leak(self)
@@ -167,17 +185,15 @@ test "rc_alloc zero-initialized" {
 // Atomically reference-counted pointer to a heap-allocated value of type T. Same control block as
 // Rc, but retain/deinit use atomic operations on ref_count.
 pub type Arc(T) = struct {
-    owned __inner: &RcInner(T)
+    __inner: &RcInner(T)
     __allocator: &Allocator
+    __unique: NoCopy
 }
 
 // Create a new Arc wrapping the given value.
 pub fn arc(value: move $T, allocator: &Allocator = context.allocator) Arc(T) {
     const alloc = allocator
-    const inner = alloc.new(RcInner(T))
-    inner.ref_count = 1
-    inner.value = move value
-    return .{ __inner = inner, __allocator = allocator }
+    return .{ __inner = new_inner(value, alloc), __allocator = alloc, __unique = no_copy() }
 }
 
 // Allocate an Arc with zero-initialized value for in-place fill via op_deref.
@@ -186,13 +202,13 @@ pub fn arc_alloc(allocator: &Allocator = context.allocator) Arc($T) {
     const inner = alloc.new(RcInner(T))
     fill(slice_from_raw_parts(inner as &u8, size_of(RcInner(T))), 0u8)
     inner.ref_count = 1
-    return .{ __inner = inner, __allocator = allocator }
+    return .{ __inner = inner, __allocator = allocator, __unique = no_copy() }
 }
 
 // Atomically takes another count on the same value and returns the handle that holds it.
 pub fn retain(self: &Arc($T)) Arc(T) {
     __flang_atomic_add(&self.__inner.ref_count, 1usize)
-    return .{ __inner = self.__inner, __allocator = self.__allocator }
+    return .{ __inner = self.__inner, __allocator = self.__allocator, __unique = no_copy() }
 }
 
 // Atomically gives this handle's count back, releasing the value and freeing the block with the
@@ -200,9 +216,7 @@ pub fn retain(self: &Arc($T)) Arc(T) {
 pub fn deinit(self: move Arc($T)) {
     const old = __flang_atomic_sub(&self.__inner.ref_count, 1usize)
     if old == 1 {
-        let val = move self.__inner.value
-        release(val)
-        self.__allocator.free(self.__inner)
+        free_inner(self.__inner, self.__allocator)
     }
     // The count went back above; the handle that held it is spent.
     leak(self)

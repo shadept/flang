@@ -2,6 +2,11 @@
 //
 // An allocator hands out a `Memory` and takes one back; nothing else creates or ends one. A slice
 // is only ever a borrow: `as_slice` lends a block as elements of any type.
+//
+// A value behind a reference is exchanged, never taken (RFC-050): `swap`, `replace`, `install`.
+// Storage with slots that are legitimately empty, a container's spare capacity, is reached through
+// `take_slot`, `fill_slot` and `relocate`, which move a value as its bytes, so every transfer the
+// ownership check cannot follow is one of these named calls.
 
 import core.panic
 import core.rtti
@@ -9,12 +14,18 @@ import core.slice
 
 import std.test
 
-// `len` bytes at `ptr`, owned by whoever holds the value. The zero value, with a null `ptr`, was
-// never allocated: it owns nothing and every allocator releases it as a no-op.
-pub type Memory = struct {
-    owned ptr: &u8
+// `len` elements of `T` at `ptr`, owned by whoever holds the value. It is data, not an object: it
+// has no `deinit`, so its holder releases the elements it keeps there and hands the block back to
+// the allocator it came from. Treat `ptr` as private to this module.
+pub type Buffer(T) = struct {
+    ptr: &T
     len: usize
+    __unique: NoCopy
 }
+
+// `len` bytes, the form an allocator hands out and takes back. The zero value, with a null `ptr`,
+// was never allocated: it owns nothing and every allocator releases it as a no-op.
+pub type Memory = Buffer(u8)
 
 // Take ownership of `value` and release nothing. The end of every ownership chain: an allocator
 // that has handed a block back to C, a region reclaiming a block it already owns, a handle whose
@@ -25,12 +36,12 @@ pub fn leak(value: move $T) {}
 // Take ownership of `len` bytes at `ptr`: memory a foreign library handed over, or a block rebuilt
 // from a pointer that was carried in its place.
 pub fn from_raw(ptr: &u8, len: usize) Memory {
-    return .{ ptr = ptr, len = len }
+    return .{ ptr = ptr, len = len, __unique = no_copy() }
 }
 
 // The block that was never allocated: owns nothing, and every allocator releases it as a no-op.
 pub fn unallocated() Memory {
-    return .{ ptr = 0usize as &u8, len = 0 }
+    return .{ ptr = 0usize as &u8, len = 0, __unique = no_copy() }
 }
 
 // Whether `m` holds a block, rather than being `unallocated()`.
@@ -51,6 +62,57 @@ pub fn as_slice(m: &Memory) $T[] {
         panic("memory: slice of a block not aligned to its element type")
     }
     return slice_from_raw_parts(m.ptr as &T, m.len / size_of(T))
+}
+
+// The block as storage for elements of `T`, as many as fit whole. Which slots hold a value is still
+// the holder's to track.
+pub fn typed(m: move Memory) Buffer($T) {
+    const len = if size_of(T) == 0 { 0usize } else { m.len / size_of(T) }
+    const out = Buffer(T) { ptr = m.ptr as &T, len = len, __unique = no_copy() }
+    leak(m)
+    return out
+}
+
+// The block `b` spans, as the bytes an allocator takes back.
+pub fn untyped(b: move Buffer($T)) Memory {
+    const out = from_raw(b.ptr as &u8, b.len * size_of(T))
+    leak(b)
+    return out
+}
+
+// Moves the value out of slot `i` of `storage`, counted in elements of `T` from its start, and
+// leaves the slot empty. The caller keeps track of which slots hold a value: taking from an empty
+// one reads uninitialized memory.
+#inline
+pub fn take_slot(storage: &Buffer($E), i: usize) $T {
+    let out: T
+    copy_to(bytes_at((storage.ptr as &T) + i), bytes_at(&out))
+    return out
+}
+
+// Moves `value` into slot `i` of `storage`, counted in elements of `T` from its start. The slot
+// must be empty: whatever it held is overwritten, not released.
+#inline
+pub fn fill_slot(storage: &Buffer($E), i: usize, value: move $T) {
+    copy_to(bytes_at(&value), bytes_at((storage.ptr as &T) + i))
+    leak(value)
+}
+
+// Moves the elements of `src` into the front of `dst` and leaves the source slots empty. The two
+// may overlap, so it shifts elements within one block as well as between two.
+//
+// Panics when `dst` is shorter than `src`.
+pub fn relocate(src: $T[], dst: T[]) {
+    if dst.len < src.len {
+        panic("relocate: destination shorter than source")
+    }
+    const n = src.len * size_of(T)
+    move_to(slice_from_raw_parts(src.ptr as &u8, n), slice_from_raw_parts(dst.ptr as &u8, n))
+}
+
+// The bytes of the one `T` at `p`. A move is a copy of these that leaves the source unread.
+fn bytes_at(p: &$T) u8[] {
+    return slice_from_raw_parts(p as &u8, size_of(T))
 }
 
 // =============================================================================

@@ -786,7 +786,7 @@ fn emit(self: &ValueEncoder, v: move Value) usize {
             v.deinit()
             return 0
         }
-        self.result = Some(move v)
+        install(&self.result, Some(move v))
         return 0
     }
     const parent = self.open.last_ref().unwrap()

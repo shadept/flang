@@ -4,26 +4,27 @@
 // A generic result fixed only by the return of a trailing lambda in a bounded `$F` slot is inferred
 // at the call, so the unannotated binding can be matched on at once.
 
+import std.option
+
 type Event = enum {
     Got(i32)
     Stop
 }
 
 type Arms(R) = struct {
-    result: R
+    result: R?
     done: bool
 }
 
 fn first_arm(body: fn(&Arms($R))) R {
-    let a: Arms(R)
-    a.done = false
+    let a = Arms(R) { result = null, done = false }
     body(&a)
-    return move a.result
+    return a.result.unwrap()
 }
 
 fn arm(self: &Arms($R), value: i32, handler: $F) where F: fn(i32) R {
     if !self.done {
-        self.result = handler(value)
+        install(&self.result, Some(handler(value)))
         self.done = true
     }
 }

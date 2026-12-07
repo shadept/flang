@@ -269,13 +269,13 @@ Three types with explicit ownership. All share layout `{ ptr: &u8, len: usize }`
 
 **String** — non-owning view. No `deinit`. Used for literals, parameters, temporary references. Same binary layout as `u8[]`.
 
-**Containers own their buffers.** `UnmanagedList.ptr` and `UnmanagedDict.entries` are `owned`, so every container - `List`, `Dict`, `Set`, `Deque`, `Stack` and anything holding one by value - is non-copyable (RFC-028's derived bit). A container reaches a second place through `move`, a `&T` parameter, or `clone`; reading one out of a table is `get_ref` / `lookup_ref`, and a loop over a non-copyable element is `for &x in xs`.
+**Containers own their buffers.** `UnmanagedList`, `UnmanagedDict` and `UnmanagedDeque` hold their storage in a `Memory`, so every container - `List`, `Dict`, `Set`, `Deque`, `Stack` and anything holding one by value - is non-copyable (RFC-028's derived bit). A container reaches a second place through `move`, a `&T` parameter, or `clone`; reading one out of a table is `get_ref` / `lookup_ref`, and a loop over a non-copyable element is `for &x in xs`.
 
 **Container iteration and ownership.** The iterator protocol is defined for copyable elements; an owning element type moves through a container's `drain` (`for x in xs.drain()` hands each element over; a drain is not copyable, and the loop releases it on exit, which puts the untaken tail back, §7.4). A dict lends each entry (`for e in d` binds `&Entry`), since an entry may hold owning keys or values; a set iterates by value and adds `iter_ref`, the split `List` already has. `swap` exchanges two values in place through `&move` slots (§3.2), so an owning `T` moves between two places with no copy, and the sorts compare an owning element in read mode where it lies (`fn(T, T) Ord`, §3.2). What is deliberately not settled yet: relocating owning elements through an adapter chain (docs/known-issues.md).
 
 **OwnedString** - owns its buffer: `struct { mem: Memory, allocator: &Allocator }`, the block holding exactly the text and its terminator. Must be freed via `deinit()`. Follows allocator pattern. Produced by `StringBuilder.to_string()`, `from_view()`, `from_memory()`. A `String` read goes through `s.view()` (`s.view().len`, `s.view().starts_with(p)`); there is no `op_deref`. `op_eq`, `op_cmp`, `hash` and `format` are declared over the text, and `op_eq(OwnedString, String)` lets a dict or set keyed by `OwnedString` be looked up by `String` (RFC-031).
 
-**StringBuilder** — owning, mutable, growable buffer (`owned ptr`, so non-copyable: a builder reaches a struct with `move` and a function through `&StringBuilder`). `append()` adds content. `to_string()` transfers buffer to OwnedString (move semantics — builder resets). `as_view()` returns non-owning String view.
+**StringBuilder** — owning, mutable, growable buffer (a `Memory`, so non-copyable: a builder reaches a struct with `move` and a function through `&StringBuilder`). `append()` adds content. `to_string()` transfers buffer to OwnedString (move semantics — builder resets). `as_view()` returns non-owning String view.
 
 | From            | To            | Method                    | Cost                  |
 | --------------- | ------------- | ------------------------- | --------------------- |
@@ -435,9 +435,9 @@ The guarantee is value semantics: a parameter reads as a value, and the callee n
 - `x: &move T` is a **slot**: everything `&T` allows, plus taking the value out (`let v = move x.*`), on the obligation of putting one back before the function returns (E2137). The caller keeps the slot; the value in it may be a different one afterwards. It is the only mode that empties storage its caller keeps, so it is declared in `core` alone (E2136) - `core.memory`'s `swap`, `replace` and `install` are how every other module reaches it - and it is a parameter mode only, never a field, return or binding type.
 - `x: T` reads. A copyable `x` may be copied and written (the function's own copy). A non-copyable `x` may be read and passed on to another `T` parameter; writing, sharing, binding, returning or moving it is refused (E2131).
 
-**What `move` may take.** A binding, a field of a binding the function owns, the value in a `&move` slot, or a place reached through an `owned` or `Memory` field of a type the current module declares (E2131 for a plain field, E2125 for an element or dereference, E2127 for a field declared elsewhere). The last case is the scoped-mutability right a type's own module has over the storage it releases: `std.collections.list` takes an element back out of `owned ptr` the same way it stores one into it, and `std.collections.dict` takes a key out of `(self.entries + i).key`. A plain field is not storage the type releases, so rule 3 decides it everywhere: `s.conn` through `s: &Session`, or from a read-only `s: Session`, stays with its owner even in `Session`'s module. The chain is read where the move is written, so a local reference binding (`let at = s.ptr + i` then `move at.*`, or `const entry = self.entries + i` then `move entry.value`) loses the provenance and is refused. A place handed to a `move` parameter or a `move self` receiver follows exactly this rule, since the call site carries no `move` (E2129): `release((s.ptr + i).*)` is what `let v = move (s.ptr + i).*` is. Inside `owned` storage the module is trusted rather than tracked: the move does not mark the slot dead, so reading it again is the module's own error to avoid. A plain field taken through a reference is `replace(&self.f, fresh)`.
+**What `move` may take.** A binding, a field of a binding the function owns, or the value in a `&move` slot. Nothing behind a reference, in any module (RFC-050): `move p.*` and `move (s.ptr + i).*` are E2125, a field of a lent or read-only value is E2131 (`s.conn` through `s: &Session` stays with its owner even in `Session`'s module), and a field declared elsewhere is E2127. A place handed to a `move` parameter or a `move self` receiver follows exactly this rule, since the call site carries no `move` (E2129): `release(p.*)` is what `let v = move p.*` is. Through a reference a value is exchanged, never taken or put: `replace(slot, v)` hands the old value back, `install(slot, v)` releases it, `swap` trades two, and storing a non-copyable value with `=` is E2126. A slot that may be empty is a `T?`, emptied with `replace(slot, null)`. The one storage with slots that are legitimately empty, a container's spare capacity, is reached through `core.memory`'s slot functions (§4.1).
 
-**Bulk moves** go through `core.slice` (RFC-034), never through byte calls: `copy_to(src, dst) where T: copyable` duplicates, and `move_to(src, dst)` relocates, leaving the source slots dead. Both allow overlap and panic when `dst` is shorter than `src`. `move_to` of a non-copyable `T` holds `src` to the rule above, the chain read through `slice_from_raw_parts(p, n)` and ranges written in the call (E2125); its two arguments are exempt from each other under E2133, since a shift overlaps by design. `as_bytes(s) where T: copyable` views a slice's bytes. Outside `core` FLang source does not call `memcpy`, `memmove` or `memset`; the casts that remain are the allocator boundary, type erasure, the null spelling and FFI.
+**Bulk moves** go through `core.slice` (RFC-034), never through byte calls: `copy_to(src, dst) where T: copyable` duplicates, and `move_to(src, dst)` relocates. Both allow overlap and panic when `dst` is shorter than `src`. A slice is a borrow, so `move_to` of a non-copyable `T` is refused (E2125); a container shifts its own elements with `core.memory.relocate` (§4.1). `as_bytes(s) where T: copyable` views a slice's bytes. Outside `core` FLang source does not call `memcpy`, `memmove` or `memset`; the casts that remain are the allocator boundary, type erasure, the null spelling and FFI.
 
 The receiver follows the first parameter. A call site carries no ownership marker (`f(move x)` is E2129). A non-copyable temporary must reach an owner: one passed to a `T` parameter, a read-only receiver or an operator, read for a field, or discarded, is E2132. A call cannot move or share a place that another of its arguments reaches through owned state (E2133): one argument containing another, or the same place twice. Two DIFFERENT elements of one container are not that - `swap(&s[i], &s[j])` is fine, `swap(&h, &h)` is not - and an index the check cannot read as written counts as a different one, leaving run-time aliasing where §3.6 leaves it. A function type carries its parameters' modes: `fn(T)` and `fn(move T)` are distinct types.
 
@@ -512,7 +512,7 @@ The compiler enforces three things: scoped mutability (§8), the ownership of no
 - Aliased mutation with no owned state in the overlap
 - Data races
 - Dangling references (String views and `&T` must not outlive the storage they point into), and a frame-bound value stored through a reference the compiler cannot trace (§7.3)
-- Inside a module's own `owned` storage, reading a slot again after moving out of it (§3.2)
+- Which slots of a container's storage hold a value: `take_slot`, `fill_slot` and `relocate` move values in and out of it unchecked (§4.1)
 
 ---
 
@@ -526,10 +526,13 @@ Heap memory is an owned resource (RFC-043): an allocator hands out a `Memory` an
 
 ```
 // core.memory
-pub type Memory = struct {
-    owned ptr: &u8
-    len: usize      // bytes
+pub type Buffer(T) = struct {
+    ptr: &T
+    len: usize      // elements
+    __unique: NoCopy
 }
+
+pub type Memory = Buffer(u8)
 
 pub type Allocator = struct {
     impl: &u8
@@ -545,6 +548,8 @@ pub type AllocatorVTable = struct {
 
 `core.memory` also declares `leak(value: move $T)`, which takes ownership and releases nothing, `from_raw(ptr, len) Memory`, which takes ownership of memory a foreign library handed over, `unallocated() Memory`, the block that was never allocated, `is_allocated(m)`, and `as_slice(m: &Memory) $T[]`, the block borrowed as `m.len / size_of(T)` elements of any type (panicking when its address is not aligned to `T`). It also declares the single-slot moves over `&move` (§3.2): `swap`, `replace` and `install`.
 
+`Buffer(T)` is `len` elements of `T` at `ptr`, owned by whoever holds it; `Memory` is its byte form, what an allocator hands out. A buffer is data, not an object: it has no `deinit`, so its holder releases the elements it keeps there and hands the block back to its allocator. `typed(m) Buffer($T)` views a block as storage for as many `T` as fit whole, and `untyped(b) Memory` gives it back as bytes. A reference never owns (E2171), so these, with `from_raw` and `leak`, are how ownership of storage is spelled. Three functions move values into and out of a buffer's slots, counted in elements of `T`: `take_slot(&b, i) $T` moves slot `i` out, `fill_slot(&b, i, v)` moves `v` into an empty slot, and `relocate(src, dst)` moves a run of elements, overlap allowed. They move a value as its bytes, outside the ownership check: which slots hold a value is the holder's to track, and every such transfer is one of these calls.
+
 **Rules:**
 
 1. Types that allocate have an `allocator: &Allocator` field.
@@ -553,7 +558,7 @@ pub type AllocatorVTable = struct {
 3a. **A block does not carry its alignment.** Alignment is a request to `alloc`; afterwards the address is the only record. A block that moves keeps the alignment its address meets, up to `MAX_ALIGN`, which covers every block the global allocator serves. `realloc` resizes the block in place of `memory`: true with `memory` now the resized block, wherever it lives, false with it untouched. `unallocated()`, the zero `Memory`, was never allocated: `dealloc` of it is a no-op, and `realloc` of it is false, so the caller allocates.
 3b. **`MAX_ALIGN` (16) is the global allocator's ceiling, not the interface's.** It is what `malloc`/`realloc`/`free` guarantee. An allocator built on them declines a request above it — returning null, never memory that does not meet it — and satisfying one means `aligned_alloc`/`_aligned_malloc` with a matching release path. The bump allocators (arena, fixed buffer) align their own cursor and have no such limit.
 3c. **Every ownership chain ends in `leak`.** The global allocator hands the block to C `free` after `leak`ing the `Memory`; a region allocator (arena, fixed buffer) `leak`s a block it reclaims with its pages; a handle whose resource left through a syscall (`File`, `Child`) `leak`s itself after the call. `leak` is the only place the release check (W2006) trusts.
-4. Types that allocate hold their storage in a `Memory` field, which makes them non-copyable, and provide `deinit(self: move T)` for deterministic cleanup: it moves the `Memory` into `dealloc`. A `Memory` field grants its type's module what an `owned` field does: taking non-copyable elements out of the storage it reaches (E2125). `new`, `box` and `free(&T)` remain for a single raw slot whose ownership is the caller's to track.
+4. Types that allocate hold their storage in a `Memory` field, which makes them non-copyable, and provide `deinit(self: move T)` for deterministic cleanup: it moves the `Memory` into `dealloc`. Elements move into and out of that storage only through the slot functions. `new`, `box` and `free(&T)` remain for a single raw slot whose ownership is the caller's to track.
 5. Callers use `defer x.deinit()` for scope-based cleanup, registered right after the value is created.
 6. **`deinit` consumes its value.** The binding is dead after the call, so a second `deinit` is E2123 at compile time, never a run-time double free. No released value is left behind, so there is no released state to test for.
 7. **Containers cascade**: `List.deinit`, `Dict.deinit`, `Option.deinit`, etc. release their live elements (keys and values for dicts) through `release` (§Ownership vocabulary) before freeing their storage, so an owning element type must declare a `deinit` and it must be `pub` - the container instantiates where the type is not in scope. Do not hand-loop element deinits before a container deinit. An element leaves its container only through `pop`, `remove` or a drain; handing a stored element to a `move` parameter is E2125. Read and mutate stored values in place through `for &x in xs`, `get_ref` or `op_index_ref`.

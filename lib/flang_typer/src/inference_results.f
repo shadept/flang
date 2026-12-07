@@ -812,19 +812,3 @@ pub fn take_spans(self: &InferenceResults) Dict(NodeId, SourceSpan) {
     const out = replace(&self.spans, dict())
     return out
 }
-// Reset the transferred side tables to empty so a later `deinit()` can't double-free; `node_types`
-// is kept.
-pub fn reset_side_tables(self: &InferenceResults) {
-    self.resolved_ops = dict()
-    self.resolved_targets = dict()
-    self.instantiated_types = list(0)
-    self.synth_strings = list(0)
-    self.desugars = dict()
-    self.lambdas = dict()
-    self.default_args = dict()
-    self.arg_lists = dict()
-    self.receiver_derefs = dict()
-    self.receiver_adapts = dict()
-    self.arg_derefs = dict()
-    self.spans = dict()
-}

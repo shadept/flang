@@ -76,6 +76,9 @@ pub const E_COPY_CAPTURE: String = "E2169"
 // An assignment to a capture a closure holds by copy (RFC-048).
 pub const E_COPY_CAPTURE_WRITE: String = "E2170"
 
+// `owned` on a field whose type holds a reference (RFC-050).
+pub const E_OWNED_REFERENCE: String = "E2171"
+
 // A bound on a generic alias's parameter (RFC-047).
 
 // Duplicate declarations the reference rejects at their declaration site: a struct field name twice
@@ -270,6 +273,10 @@ pub const W_MOVE_NO_CONSUME: String = "W2005"
 // A non-copyable value a scope owns - a `let`, a `move` parameter, a `for` variable - still live at
 // an exit: nothing moved it, so nothing releases it.
 pub const W_NEVER_RELEASED: String = "W2006"
+
+// `owned` on a field whose type is already non-copyable: the field makes its type non-copyable
+// either way.
+pub const W_REDUNDANT_OWNED: String = "W2007"
 
 // `return move x` of a binding. A returned binding can only move, so the marker says nothing.
 pub const I_REDUNDANT_MOVE: String = "I2001"

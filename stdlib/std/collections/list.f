@@ -29,7 +29,7 @@ import std.test
 // zero-initialised value is a valid empty list. Elements are owned: `deinit` deinits each before
 // freeing the buffer.
 pub type UnmanagedList(T) = struct {
-    owned mem: Memory
+    mem: Memory
     len: usize
 }
 
@@ -206,7 +206,7 @@ pub fn reserve(s: &UnmanagedList($T), capacity: usize, allocator: &Allocator) {
 
     const fresh = allocator.alloc(new_bytes, align_of(T))
         .expect("reserve(List(T), capacity): allocation failed")
-    move_to(slice_from_raw_parts(s.mem.ptr as &T, s.len), fresh.as_slice())
+    relocate(slice_from_raw_parts(s.mem.ptr as &T, s.len), fresh.as_slice())
     allocator.dealloc(replace(&s.mem, fresh))
 }
 
@@ -222,9 +222,8 @@ pub fn capacity(s: &UnmanagedList($T)) usize {
 // Appends `value`, growing when full. Panics when the allocation fails.
 pub fn push(s: &UnmanagedList($T), value: move T, allocator: &Allocator) {
     s.reserve(s.len + 1, allocator)
+    fill_slot(&s.mem, s.len, value)
     s.len = s.len + 1
-    let data = s.as_slice()
-    data[s.len - 1] = move value
 }
 
 // Appends every element of `xs`, in order, growing when needed. Panics when the allocation fails.
@@ -248,16 +247,10 @@ pub fn insert(s: &UnmanagedList($T), index: usize, value: move T, allocator: &Al
         panic("insert(List(T), index): index out of bounds")
     }
     s.reserve(s.len + 1, allocator)
+    const live = slice_from_raw_parts(s.mem.ptr as &T, s.len + 1)
+    relocate(live[index..s.len], live[index + 1..s.len + 1])
+    fill_slot(&s.mem, index, value)
     s.len = s.len + 1
-    // Shifted through the list's own buffer: an element leaves its slot only inside this module.
-    let i = s.len - 1
-    while i > index {
-        let dst: &T = (s.mem.ptr as &T) + i
-        dst.* = move ((s.mem.ptr as &T) + (i - 1)).*
-        i = i - 1
-    }
-    let at: &T = (s.mem.ptr as &T) + index
-    at.* = move value
 }
 
 // Takes the element at `index` out and hands it over, shifting what follows one slot toward the
@@ -266,13 +259,9 @@ pub fn remove_at(s: &UnmanagedList($T), index: usize) T? {
     if index >= s.len {
         return null
     }
-    const taken = move ((s.mem.ptr as &T) + index).*
-    let i = index
-    while i + 1 < s.len {
-        let dst: &T = (s.mem.ptr as &T) + i
-        dst.* = move ((s.mem.ptr as &T) + (i + 1)).*
-        i = i + 1
-    }
+    const taken: T = take_slot(&s.mem, index)
+    const live = slice_from_raw_parts(s.mem.ptr as &T, s.len)
+    relocate(live[index + 1..s.len], live[index..s.len - 1])
     s.len = s.len - 1
     return Some(move taken)
 }
@@ -280,9 +269,7 @@ pub fn remove_at(s: &UnmanagedList($T), index: usize) T? {
 // Deinits every live element and frees the buffer.
 pub fn deinit(s: move UnmanagedList($T), allocator: &Allocator) {
     for i in 0..s.len {
-        // Taken out of the list's own storage: the slot is about to be freed and nothing reads it
-        // again.
-        let v = move ((s.mem.ptr as &T) + i).*
+        const v: T = take_slot(&s.mem, i)
         release(v)
     }
     allocator.dealloc(s.mem)
@@ -317,27 +304,26 @@ pub fn pop(list: &UnmanagedList($T)) T? {
     }
 
     list.len = list.len - 1
-    // The slot is past the end now: its value is the caller's.
-    const v = move ((list.mem.ptr as &T) + list.len).*
+    const v: T = take_slot(&list.mem, list.len)
     return Some(move v)
 }
 
 // Set the element at the given index.
 // Panics if index is out of bounds.
 #deprecated("Prefer index syntax: list[idx] = value")
-pub fn set(list: &UnmanagedList($T), index: usize, value: move T) {
+pub fn set(list: &UnmanagedList($T), index: usize, value: T) where T: copyable {
     if index >= list.len {
         panic("List: index out of bounds")
     }
 
     const slot = (list.mem.ptr as &T) + index
-    slot.* = move value
+    slot.* = value
 }
 
 // Drops every element, deiniting each. The backing storage is kept for reuse.
 pub fn clear(list: &UnmanagedList($T)) {
     for i in 0..list.len {
-        let v = move ((list.mem.ptr as &T) + i).*
+        const v: T = take_slot(&list.mem, i)
         release(v)
     }
     list.len = 0
@@ -348,7 +334,7 @@ pub fn clear(list: &UnmanagedList($T)) {
 pub fn truncate(list: &UnmanagedList($T), n: usize) {
     while list.len > n {
         list.len = list.len - 1
-        let v = move ((list.mem.ptr as &T) + list.len).*
+        const v: T = take_slot(&list.mem, list.len)
         release(v)
     }
 }
@@ -762,7 +748,7 @@ pub fn next(self: &Drain($T)) T? {
     }
     const at = if self.from_back { self.count - 1 - self.taken } else { self.taken }
     self.taken = self.taken + 1
-    const v = move ((self.__list.mem.ptr as &T) + at).*
+    const v: T = take_slot(&self.__list.mem, at)
     return Some(move v)
 }
 
@@ -770,7 +756,7 @@ pub fn next(self: &Drain($T)) T? {
 pub fn deinit(self: move Drain($T)) {
     const left = self.count - self.taken
     if self.taken > 0 and !self.from_back {
-        move_to(
+        relocate(
             slice_from_raw_parts((self.__list.mem.ptr as &T) + self.taken, left),
             slice_from_raw_parts((self.__list.mem.ptr as &T), left),
         )

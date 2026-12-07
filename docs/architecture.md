@@ -345,9 +345,10 @@ W2006 and is skipped by every use-after-move query. `own_match` records
 the bindings of an owned scrutinee as parts of it (`OwnedRec.of`): moving
 one spends the scrutinee (`own_spend_owner`) and makes the others owed;
 an arm whose variant carries nothing owning, `null` and payload-less
-inits record an empty place. A field of type `core.memory.Memory`
-grants its type's module the element moves an `owned` field does
-(`own_memory_field`).
+inits record an empty place. Nothing moves through a reference, in any
+module (RFC-050): `core.memory`'s slot functions move values as bytes,
+outside the pass. `check_owned_fields` refuses `owned` on a field whose
+type holds a reference (E2171), once per declaration.
 
 A function type's parameter modes are part of its identity: `NFuncNode.moves`
 is a bitmask keyed into the interner, so `fn(T)` and `fn(move T)` never

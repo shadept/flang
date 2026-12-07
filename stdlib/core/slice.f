@@ -86,12 +86,12 @@ pub fn op_index(s: $T[], range: Range(usize)) T[] {
 }
 
 // Sets the element at `index` to `value`. Panics if `index >= s.len`.
-pub fn op_set_index(s: &Slice($T), index: usize, value: move T) {
+pub fn op_set_index(s: &Slice($T), index: usize, value: T) where T: copyable {
     if index >= s.len {
         panic("index out of bounds")
     }
     const slot = s.ptr + index
-    slot.* = move value
+    slot.* = value
 }
 
 // Returns the first element, or null when empty.
@@ -425,9 +425,8 @@ pub fn copy_to(src: $T[], dst: T[]) where T: copyable {
 }
 
 // Moves the elements of `src` into the front of `dst`, leaving the source slots dead. The two may
-// overlap. For a non-copyable `T` the checker requires `src` to reach storage through an `owned`
-// field of a type the calling module declares, written in the call (spec 3.2); for a copyable `T`
-// it is `copy_to`.
+// overlap. For a non-copyable `T` only `core.memory` may call it, so elsewhere it is `relocate`
+// (spec 3.2); for a copyable `T` it is `copy_to`.
 //
 // Panics when `dst` is shorter than `src`.
 #intrinsic

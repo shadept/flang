@@ -245,7 +245,7 @@ pub fn replace_at(self: &SpecializationRegistry, id: SpecId, spec: move Speciali
 // Attach the completed instantiation's result tables to `id`.
 pub fn set_overlay(self: &SpecializationRegistry, id: SpecId, overlay: move InferenceResults) {
     let s = self.specs.get_ref(id).unwrap()
-    s.overlay = move overlay
+    install(&s.overlay, overlay)
 }
 
 // The specialization at `id`. Panics on a hole; use `find` when the id may be stale.

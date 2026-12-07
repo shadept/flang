@@ -116,9 +116,11 @@ pub fn new(allocator: &Allocator, ty: Type($T)) &T {
 // Allocate a slot for `T` and move `value` into it. Returns a reference to the heap-allocated
 // value, which owns it from here.
 #inline pub fn box(allocator: &Allocator, value: move $T) &T {
-    const ptr = allocator.new(Type(T))
-    ptr.* = move value
-    return ptr
+    const block = allocator.alloc(size_of(T), align_of(T)).expect("box: allocation failed")
+    fill_slot(&block, 0, value)
+    const slot = block.ptr as &T
+    leak(block)
+    return slot
 }
 
 // Release a slot `new` or `box` handed out.

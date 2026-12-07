@@ -1,35 +1,38 @@
 //! TEST: memory_field_moves_elements
-//! EXIT: 7
+//! EXIT: 3
 
-// A type that keeps its storage in a `Memory` field takes non-copyable elements out of it, as an
-// `owned` field allows (RFC-043).
+// A type that keeps its storage in a `Memory` field moves non-copyable elements into its slots, out
+// of them, and along them with `relocate`, which leaves the slots it vacates empty.
 
 import std.allocator
 import std.option
+import std.string
 
-type FileHandle = struct {
-    owned fd: i32
-}
-
-fn close(h: move FileHandle) i32 {
-    const fd = h.fd
-    leak(h)
-    return fd
-}
-
-type Slots = struct {
+type Ring = struct {
     mem: Memory
+    len: usize
+}
+
+fn drop_front(self: &Ring) {
+    let first: OwnedString = take_slot(&self.mem, 0)
+    first.deinit()
+    const live: OwnedString[] = self.mem.as_slice()
+    relocate(live[1..self.len], live[0..self.len - 1])
+    self.len = self.len - 1
 }
 
 pub fn main() i32 {
     const a = context.allocator
-    let s = Slots { mem = a.alloc(2 * size_of(FileHandle), align_of(FileHandle)).unwrap() }
-    let at0: &FileHandle = s.mem.ptr as &FileHandle
-    at0.* = FileHandle { fd = 3 }
-    let at1: &FileHandle = (s.mem.ptr as &FileHandle) + 1usize
-    at1.* = FileHandle { fd = 4 }
-    const first = move (s.mem.ptr as &FileHandle).*
-    const second = move ((s.mem.ptr as &FileHandle) + 1usize).*
-    a.dealloc(s.mem)
-    return close(first) + close(second)
+    let r = Ring { mem = a.alloc(3 * size_of(OwnedString), align_of(OwnedString)).unwrap(), len = 3 }
+    fill_slot(&r.mem, 0, from_view("a"))
+    fill_slot(&r.mem, 1, from_view("bb"))
+    fill_slot(&r.mem, 2, from_view("ccc"))
+    drop_front(&r)
+    let x: OwnedString = take_slot(&r.mem, 0)
+    let y: OwnedString = take_slot(&r.mem, 1)
+    const n = (x.view().len + y.view().len) as i32 - 2
+    x.deinit()
+    y.deinit()
+    a.dealloc(r.mem)
+    return n
 }

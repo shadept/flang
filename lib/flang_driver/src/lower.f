@@ -5734,8 +5734,10 @@ fn lower_variant_call(
             et.args,
             &ctx.result.nominals,
         )
-        // A unit payload (`Ok(())`) stores nothing - the tag is the value.
+        // A unit payload (`Ok(())`) stores nothing - the tag is the value - but its expression
+        // still runs for its effects.
         if pty == TY_VOID {
+            let _v = lower_expr(ctx, bb, env, pj)
             continue
         }
         let aty = node_ty(ctx, expr_span(pj))
@@ -7523,6 +7525,10 @@ fn lower_literal_value(ctx: &LowerCtx, v: &LiteralValue) Operand {
 // with the binding's own type in representation (a coercion the checker applied), the read refuses
 // rather than pass the binding's bytes off as something they are not.
 fn read_binding(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, name: String, expect: &Ty) Operand {
+    // A void value has no bytes, so a void payload binds no slot.
+    if expect.* == TY_VOID {
+        return Operand.IntConst(0)
+    }
     let found = env.get(name)
     if found.is_none() {
         return unlowerable_about(ctx, "unbound name read", name)

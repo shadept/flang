@@ -1,5 +1,6 @@
-//! TEST: consume_own_field_receiver_through_reference
-//! EXIT: 7
+//! TEST: consume_own_field_through_reference_refused
+//! COMPILE-ERROR: E2131
+//! EXIT: 1
 
 type Handle = struct {
     owned fd: i32
@@ -13,9 +14,10 @@ type Box = struct {
     owned h: Handle
 }
 
-// The receiver form of the same move: `b.h.close()` consumes this module's own `owned` field.
+// A reference lends the box, not its fields: handing one to a `move` parameter is refused even in
+// the module that declares the type.
 fn empty_into(b: &Box) i32 {
-    return b.h.close()
+    return close(b.h) // error E2131
 }
 
 pub fn main() i32 {

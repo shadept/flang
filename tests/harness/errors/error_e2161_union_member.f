@@ -5,7 +5,7 @@
 
 type Slot = #foreign union {
     i: i32
-    owned p: &u8
+    owned fd: i32
 }
 
 pub fn main() i32 {

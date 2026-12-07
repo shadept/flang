@@ -3044,6 +3044,7 @@ Report the issue with sample code that reproduces the error.
 | **E2168** | Type Checking     | `owned` or `#scoped` outside a bound or `move`  |
 | **E2169** | Semantic Analysis | Non-copyable value captured by copy             |
 | **E2170** | Semantic Analysis | Write to a capture held by copy                 |
+| **E2171** | Semantic Analysis | `owned` on a field that holds a reference       |
 
 ### E2115: Unsupported Pattern Form
 
@@ -4227,7 +4228,7 @@ is refused: a release would not know which member to run on.
 ```flang
 type Slot = #foreign union {
     i: i32
-    owned p: &u8                        // error[E2161]
+    owned fd: i32                       // error[E2161]
 }
 ```
 
@@ -4488,6 +4489,34 @@ Keep the value in a local of the closure, or share state through a reference.
 
 ---
 
+### E2171: `owned` on a Field That Holds a Reference
+
+**Category**: Semantic Analysis
+**Severity**: Error
+
+#### Description
+
+A reference only borrows (RFC-050): copying one never makes a second owner, and nothing moves out
+through one. So `owned` cannot mark a field whose type holds a reference - `&T`, a slice, or a
+by-value field or variant payload that holds one.
+
+#### Example
+
+```flang
+type Window = struct { at: &i32, len: usize }
+
+type Direct = struct { owned at: &i32 }       // error[E2171]
+type Nested = struct { owned view: Window }   // error[E2171]
+type Slice = struct { owned items: i32[] }    // error[E2171]
+```
+
+#### Solution
+
+A type that needs a pointer and must not be copied holds the pointer as a plain field and adds
+`__unique: NoCopy`. A type that owns storage holds a `Buffer(T)` or `Memory`.
+
+---
+
 ### E2136: A `&move` Parameter Outside `core`
 
 **Category**: Semantic Analysis
@@ -4514,8 +4543,8 @@ const old = replace(&h, Handle { fd = 3 })
 
 #### Solution
 
-Use `swap` or `replace`. A container that hands its own elements over does not need this mode: the
-module that declares the storage may already take out of it (E2125).
+Use `swap`, `replace` or `install`. A container that hands its own elements over does not need this
+mode: it moves them out of its storage with `core.memory.take_slot`.
 
 ---
 
@@ -4897,19 +4926,14 @@ stays in its container, and the value behind a reference stays with its owner, s
 be a second owner. Inside a generic body - a combinator calling back a function that takes
 ownership - the error is reported at the instantiation and names the callback parameter.
 
-`move_to(src, dst)` (RFC-034) holds `src` to the same rule when its elements are not copyable: the
-slice is formed in the call, through `slice_from_raw_parts` or a range, from an `owned` or `Memory`
-field of a type this module declares.
+`move_to(src, dst)` (RFC-034) refuses non-copyable elements: a slice is a borrow, so its elements
+stay with their owner. A container shifts its own storage with `core.memory.relocate`.
 
-`move` itself takes a binding, a field of a binding the function owns, or a place reached through
-an `owned` or `Memory` field of a type the current module declares (RFC-043). That is the
-scoped-mutability right a container has over the storage it releases (spec 3.4.1):
-`std.collections.list` takes an element out of its `Memory`, and nobody else can, or a lent
-reference would be a way to take ownership of what it points at. A plain pointer field grants
-nothing. The chain has to be written out at the move: a local reference binding loses the
-provenance the rule reads. Handing the place to a `move` parameter follows the same rule as writing
-`move` in front of it, so `release(((s.mem.ptr as &T) + i).*)` inside `std.collections.list` is
-accepted and `close(h.*)` on a lent `h: &Handle` is not.
+`move` itself takes a binding, a field of a binding the function owns, or the value in a `&move`
+slot. Nothing behind a reference, in any module (RFC-050): a lent reference that let the value go
+would be a way to take ownership of what it points at. Handing the place to a `move` parameter
+follows the same rule as writing `move` in front of it, so `close(h.*)` on a lent `h: &Handle` is
+refused.
 
 #### Example
 
@@ -4922,15 +4946,14 @@ fn close(h: move FileHandle) i32
 close(xs[0])                    // error[E2125]: the element stays in `xs`
 close(p.*)                      // error[E2125]: `p` is a reference
 
-fn steal(h: &Handle) { let taken = move h.* }   // error[E2125]: not this module's storage
-// in the module declaring `Slots { slots: &Handle }`:
-fn take_at(self: &Slots, i: usize) Handle { return move (self.slots + i).* }   // ok
+fn steal(h: &Handle) { let taken = move h.* }   // error[E2125]: the value stays with its owner
 ```
 
 #### Solution
 
 Drop the `move`: a temporary is already a transfer. Take an element out of its container with
-`pop`, `remove` or a drain.
+`pop`, `remove` or a drain. Through a reference, exchange the value instead: `replace(p, fresh)`
+hands it back, and a slot that may be empty is a `T?`, taken with `replace(p, null)`.
 
 ---
 
@@ -4944,6 +4967,10 @@ Drop the `move`: a temporary is already a transfer. Take an element out of its c
 Assigning to a binding of a non-copyable type that still holds a value overwrites it, and whatever
 it held is leaked. Assignment over a *moved* binding reinitializes it, and is fine.
 
+A store through a reference (`p.* = v`, `self.field = v` with `self: &T`) is the same overwrite,
+and the checker cannot see whether the slot holds a value, so a non-copyable value is never stored
+that way (RFC-050).
+
 #### Example
 
 ```flang
@@ -4951,11 +4978,16 @@ let h = open("a")
 h = open("b")                   // error[E2126]: `h` is live
 h.close()                       // close(h: move FileHandle)
 h = open("b")                   // ok: reinitializes a moved binding
+
+fn reopen(slot: &FileHandle) {
+    slot.* = open("c")          // error[E2126]: stored through a reference
+}
 ```
 
 #### Solution
 
-Consume the old value first.
+Consume the old value first. Through a reference, `install(slot, v)` releases the old value and
+`replace(slot, v)` hands it back.
 
 ---
 
@@ -5080,9 +5112,8 @@ auto-referenced receiver, binding, returning or moving it - is refused.
 
 A field moved out - with `move`, or into a `move` parameter - needs an owned base: a local or a
 `move` parameter. A value reached through a reference, or a parameter without `move`, keeps its
-fields, in the declaring module too. The one exception is an `owned` field of a type this module
-declares, the storage the type releases (E2125). To take a plain field through a reference, put a
-value in its place: `replace(&self.field, fresh)`.
+fields, in the declaring module too (RFC-050). To take a field through a reference, put a value in
+its place: `replace(&self.field, fresh)`.
 
 A closure's captures are references to the enclosing bindings: the closure may read and write
 them, and moving one out is refused. A capture of a parameter without `move` stays read-only.
@@ -5518,6 +5549,33 @@ if ok {
 #### Solution
 
 Move the value on every path, or release it with `defer x.deinit()` after its declaration.
+
+---
+
+### W2007: Redundant `owned` on a Non-Copyable Field
+
+**Category**: Semantic Analysis
+**Severity**: Warning
+
+#### Description
+
+`owned` makes a field's struct non-copyable (RFC-028). A field whose type is already non-copyable -
+a `Memory`, a container, a type with an `owned` field of its own - does that by itself, so the
+qualifier changes nothing. A field of a type parameter is not redundant: without `owned` the struct
+copies whenever its argument does.
+
+#### Example
+
+```flang
+type Server(T) = struct {
+    owned log: FileHandle       // warning[W2007]: `FileHandle` is already not copyable
+    owned value: T              // fine: `T` may be copyable
+}
+```
+
+#### Solution
+
+Drop the `owned`.
 
 ---
 

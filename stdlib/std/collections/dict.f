@@ -48,7 +48,7 @@ pub fn deinit(self: move Entry($K, $V)) {
 // zero-initialised value is a valid empty dict. Keys and values are owned: `deinit` deinits each
 // before freeing the table.
 pub type UnmanagedDict(K: Hash + Eq, V) = struct {
-    owned mem: Memory
+    mem: Memory
     length: usize
     // Tombstones left by removals. They occupy probe slots until the next rehash, so the load
     // factor must count them or a delete-heavy dict fills up while `length` stays low.
@@ -194,16 +194,13 @@ fn ensure_capacity(self: &UnmanagedDict($K, $V), allocator: &Allocator) {
         new_cap = if self.length * 2 <= self.capacity() { self.capacity() } else { self.capacity() * 2 }
     }
 
-    // The entries leave through `(self.mem.ptr as &Entry(K, V))`, the storage this module owns,
-    // into a fresh table that then takes the old one's place.
+    // Every live entry moves into a fresh table that then takes the old one's place.
     let next: UnmanagedDict(K, V)
     next.alloc_table(new_cap, allocator)
     for i in 0..self.capacity() {
-        const h = ((self.mem.ptr as &Entry(K, V)) + i).hash
-        if h >= 2 {
-            const slot = next.claim_slot(h)
-            slot.key = move ((self.mem.ptr as &Entry(K, V)) + i).key
-            slot.value = move ((self.mem.ptr as &Entry(K, V)) + i).value
+        if ((self.mem.ptr as &Entry(K, V)) + i).hash >= 2 {
+            const e: Entry(K, V) = take_slot(&self.mem, i)
+            const _placed = next.place(e.hash, e.key, e.value)
         }
     }
     swap(self, &next)
@@ -214,27 +211,23 @@ fn ensure_capacity(self: &UnmanagedDict($K, $V), allocator: &Allocator) {
 // Store a key known to be absent in the first tombstone or empty slot on its probe sequence. The
 // table must have room (`ensure_capacity`).
 fn place(self: &UnmanagedDict($K, $V), h: usize, key: move K, value: move V) &Entry(K, V) {
-    const entry = self.claim_slot(h)
-    entry.key = move key
-    entry.value = move value
-    return entry
+    const at = self.claim_slot(h)
+    fill_slot(&self.mem, at, Entry(K, V) { hash = h, key = move key, value = move value })
+    return (self.mem.ptr as &Entry(K, V)) + at
 }
 
-// Claims the first tombstone or empty slot on `h`'s probe sequence for a key known to be absent:
-// the slot is counted and hashed, and its key and value are the caller's to store.
-fn claim_slot(self: &UnmanagedDict($K, $V), h: usize) &Entry(K, V) {
+// Claims the first tombstone or empty slot on `h`'s probe sequence for a key known to be absent and
+// returns its index: the slot is counted, and its entry is the caller's to store.
+fn claim_slot(self: &UnmanagedDict($K, $V), h: usize) usize {
     for i in 0..self.capacity() {
-        const entry: &Entry(
-            K,
-            V,
-        ) = (self.mem.ptr as &Entry(K, V)) + probe_slot(h, i, self.capacity())
+        const at = probe_slot(h, i, self.capacity())
+        const entry: &Entry(K, V) = (self.mem.ptr as &Entry(K, V)) + at
         if entry.hash == HASH_EMPTY or entry.hash == HASH_DEAD {
             if entry.hash == HASH_DEAD {
                 self.dead = self.dead - 1
             }
-            entry.hash = h
             self.length = self.length + 1
-            return entry
+            return at
         }
     }
     // Unreachable while the load factor is maintained
@@ -300,13 +293,8 @@ pub fn get_or_insert_with(
 pub fn set(self: &UnmanagedDict($K, $V), key: move K, value: move V, allocator: &Allocator) {
     const existing = self.find_index(key)
     if existing.is_some() {
-        // Written from `(self.mem.ptr as &Entry(K, V))`, not through a lent `&Entry`: taking out of
-        // storage this module owns is the scoped-mutability right (E2125).
-        const i = existing.unwrap()
-        let old = move ((self.mem.ptr as &Entry(K, V)) + i).value
-        release(old)
-        const entry = (self.mem.ptr as &Entry(K, V)) + i
-        entry.value = move value
+        const entry = (self.mem.ptr as &Entry(K, V)) + existing.unwrap()
+        install(&entry.value, value)
         release(key)
         return
     }
@@ -319,11 +307,8 @@ pub fn set(self: &UnmanagedDict($K, $V), key: move K, value: move V, allocator: 
 pub fn set(self: &UnmanagedDict(OwnedString, $V), key: String, value: move V, allocator: &Allocator) {
     const existing = self.find_index(key)
     if existing.is_some() {
-        const i = existing.unwrap()
-        let old = move ((self.mem.ptr as &Entry(OwnedString, V)) + i).value
-        release(old)
-        const entry = (self.mem.ptr as &Entry(OwnedString, V)) + i
-        entry.value = move value
+        const entry = (self.mem.ptr as &Entry(OwnedString, V)) + existing.unwrap()
+        install(&entry.value, value)
         return
     }
     self.ensure_capacity(allocator)
@@ -370,21 +355,20 @@ fn take_entry(self: &UnmanagedDict($K, $V), found: usize?) V? {
         return null
     }
     const i = found.unwrap()
-    const val: V = move ((self.mem.ptr as &Entry(K, V)) + i).value
-    let k = move ((self.mem.ptr as &Entry(K, V)) + i).key
-    release(k)
+    const e: Entry(K, V) = take_slot(&self.mem, i)
     const entry = (self.mem.ptr as &Entry(K, V)) + i
     entry.hash = HASH_DEAD
     self.length = self.length - 1
     self.dead = self.dead + 1
-    return Some(move val)
+    release(e.key)
+    return Some(move e.value)
 }
 
 // Removes every entry, deiniting each key and value. The table is kept for reuse.
 pub fn clear(self: &UnmanagedDict($K, $V)) {
     for i in 0..self.capacity() {
         if ((self.mem.ptr as &Entry(K, V)) + i).hash >= 2 {
-            let entry = move ((self.mem.ptr as &Entry(K, V)) + i).*
+            const entry: Entry(K, V) = take_slot(&self.mem, i)
             entry.deinit()
         }
     }
@@ -637,10 +621,9 @@ pub fn next(self: &DictDrain($K, $V)) (K, V)? {
         if entry.hash >= 2 {
             self.current = idx + 1
             self.taken = self.taken + 1
+            const e: Entry(K, V) = take_slot(&self.__dict.mem, idx)
             entry.hash = HASH_DEAD
-            const k = move ((self.__dict.mem.ptr as &Entry(K, V)) + idx).key
-            const v = move ((self.__dict.mem.ptr as &Entry(K, V)) + idx).value
-            return Some((move k, move v))
+            return Some((move e.key, move e.value))
         }
     }
     self.current = self.__dict.capacity()
