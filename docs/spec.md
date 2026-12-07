@@ -35,7 +35,7 @@ FLang is a statically-typed compiled language designed for explicit control, str
 `f32` `f64` — floating point
 `bool` — boolean
 `char` — 4-byte unsigned Unicode scalar (distinct type, same representation as `u32`)
-`void` — absence of value
+`void` — absence of value. A `void` value takes no storage: a `void` parameter or enum payload holds nothing, and the expression supplying it still runs for its effects
 `never` — bottom type, unifies with all types (diverging computations)
 
 ### 2.2 Composite Types

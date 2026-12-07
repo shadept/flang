@@ -2107,8 +2107,8 @@ fn lower_function_body(
     let fb = function(sym, return_ir)
     fb.set_exported(exported)
     let param_ops: List(Operand) = list(decl.params.len + 1)
-    for i in 0..sig.params.len {
-        param_ops.push(fb.param(ir_of(ctx, sig.params[i])))
+    for p in sig.params {
+        param_ops.push(if p == TY_VOID { Operand.IntConst(0) } else { fb.param(ir_of(ctx, p)) })
     }
     let sret_op: Operand? = null
     if ret_agg {
@@ -2163,6 +2163,9 @@ fn lower_function_body(
     }
     for i in 0..decl.params.len {
         let pty = &sig.params[i]
+        if pty.* == TY_VOID {
+            continue
+        }
         const in_frame = frame_slot_at(ctx, &cur, decl.params[i].span)
         if in_frame.is_some() {
             bind_in_slot(
@@ -4549,25 +4552,40 @@ fn emit_call(
     if foreign {
         return emit_foreign_call(ctx, bb, sym, sig, args)
     }
+    let passed = passed_args(args, sig.params.as_slice())
     let tmp: Operand? = null
     if is_by_ref(ctx, &sig.ret) {
         let lay = lay_of(ctx, sig.ret)
         tmp = Some(bb.stack_slot(lay.size as u64, lay.align as u64))
-        args.push(tmp.unwrap())
+        passed.push(tmp.unwrap())
     }
     // The context and `env` follow the arguments (RFC-037, RFC-038).
-    args.push(ctx.cur_ctx)
-    args.push(env)
+    passed.push(ctx.cur_ctx)
+    passed.push(env)
     if tmp.is_some() {
-        bb.call_void(sym, args)
+        bb.call_void(sym, passed)
         return tmp.unwrap()
     }
     let returns_value = !(sig.ret == TY_VOID or sig.ret == TY_NEVER)
     if !returns_value {
-        bb.call_void(sym, args)
+        bb.call_void(sym, passed)
         return Operand.IntConst(0)
     }
-    return bb.call(sym, ir_of(ctx, sig.ret), args)
+    return bb.call(sym, ir_of(ctx, sig.ret), passed)
+}
+
+// The arguments a native call passes for `params`. A void parameter has no bytes, so its argument,
+// already evaluated for its effects, is left out, as the callee declares no parameter for it.
+fn passed_args(args: move List(Operand), params: Ty[]) List(Operand) {
+    let out: List(Operand) = list(args.len)
+    for i in 0..args.len {
+        if i < params.len and params[i] == TY_VOID {
+            continue
+        }
+        out.push(args[i])
+    }
+    args.deinit()
+    return out
 }
 
 // A call across a C boundary. Aggregates travel BY VALUE here, not by address as they do between
@@ -4685,8 +4703,7 @@ fn lower_callee_value_call(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &
             args.deinit()
             return unlowerable(ctx)
         }
-        let sig_params: List(Ty) = list(0)
-        let sig = FnSig { params = move sig_params, ret = c.ret }
+        let sig = FnSig { params = list(&c.params), ret = c.ret }
         defer sig.deinit()
         return emit_call(ctx, bb, c.symbol.view(), &sig, args, false, closure_env)
     }
@@ -4714,6 +4731,9 @@ fn lower_callee_value_call(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &
     let by_ref = is_by_ref(ctx, &f.ret)
     for i in 0..n_fparams {
         const pt = tyit(ctx).child_at(f.params, i)
+        if pt == TY_VOID {
+            continue
+        }
         by_ref = by_ref or is_by_ref(ctx, &pt)
         ptys.push(ir_of(ctx, pt))
     }
@@ -4746,6 +4766,8 @@ fn lower_callee_value_call(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, call: &
         ptys.deinit()
         return unlowerable(ctx)
     }
+    const fparams = &tyit(ctx).children
+    args = passed_args(args, fparams[f.params.start..f.params.start + n_fparams])
     let tmp: Operand? = null
     if is_by_ref(ctx, &f.ret) {
         let lay = lay_of(ctx, f.ret)

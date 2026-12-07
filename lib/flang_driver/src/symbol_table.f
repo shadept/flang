@@ -251,10 +251,15 @@ fn scheme_sig(it: &TypeInterner, s: &Scheme) FnSig? {
 
 // Whether a call to a function with this signature can be lowered: every parameter and the return
 // type must be a FIR scalar or a concrete aggregate. Foreign signatures stay scalar-only - a
-// byte-buffer aggregate has no C ABI spelling the backend could give an extern.
+// byte-buffer aggregate has no C ABI spelling the backend could give an extern. A void parameter
+// has no bytes, so a native call passes nothing for it; C has no spelling for one, so a foreign
+// signature cannot have it.
 fn sig_lowerable(it: &TypeInterner, sig: &FnSig, is_foreign: bool, reg: &NominalRegistry) bool {
-    for i in 0..sig.params.len {
-        if !ty_lowerable(it, sig.params[i], is_foreign, reg) {
+    for p in sig.params {
+        if p == TY_VOID and !is_foreign {
+            continue
+        }
+        if !ty_lowerable(it, p, is_foreign, reg) {
             return false
         }
     }
