@@ -1,8 +1,9 @@
 // std.io.types - the vocabulary the io modules share.
 //
-// A leaf module with no dependencies and no syscalls. It exists because `FileKind`, `FileInfo` and
-// `FsError` are named by all four io modules, and the lowest of them (std.io.internal.fs) cannot
-// import the others without a cycle. Putting the shared types below everything breaks the knot.
+// A leaf module with no dependencies and no syscalls. It exists because `FileKind`, `FileInfo`,
+// `FsError` and `IoError` are named by the io modules and by the internal ones beneath them, which
+// cannot import the others without a cycle. Putting the shared types below everything breaks the
+// knot.
 //
 // It is also the module a *caller* imports when it needs to NAME one of these types - a signature,
 // an annotation, a struct literal, or a qualified variant (`FileKind.Dir`). Imports are flat, so
@@ -38,6 +39,37 @@ pub type FsError = enum {
     IOError
     AlreadyExists
     NotEmpty
+}
+
+// Why a stream operation failed: one tag per failure a caller can act on, and `Other` with the OS
+// error number for the rest. Every stream reports it, so code written over any stream matches one
+// set of tags.
+//
+// Order matters: these tag values are wired into internal/stream.c. Appending before `Other` needs
+// the same change there.
+pub type IoError = enum {
+    // The task's scope was cancelled while the operation waited.
+    Cancelled
+    NotFound
+    PermissionDenied
+    AlreadyExists
+    NameTooLong
+    AddrInUse
+    AddrNotAvailable
+    InvalidAddress
+    ConnectionRefused
+    ConnectionReset
+    // The other end of the stream is closed and takes no more bytes.
+    BrokenPipe
+    InvalidArgument
+    // The bytes read are not valid in the stream's text encoding.
+    InvalidText
+    // The data passed the limit the caller set.
+    TooLarge
+    // The stream ended before the operation had what it needed.
+    UnexpectedEnd
+    // Any other OS failure, carrying its error number.
+    Other(i32)
 }
 
 pub fn is_kind_dir(k: FileKind) bool {

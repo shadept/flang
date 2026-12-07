@@ -1,6 +1,7 @@
 // std.io.internal.fs - the OS surface every io module is built on.
 //
-// This is the only module in std.io that declares `#foreign`. Everything the platform disagrees
+// Every filesystem `#foreign` in std.io is declared here; descriptor streams have theirs in
+// std.io.internal.stream. Everything the platform disagrees
 // about is settled here and nowhere else:
 //
 //   - errno / Win32 codes         -> FsError, translated inside fs.c

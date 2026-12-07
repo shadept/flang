@@ -142,19 +142,10 @@ pub fn commit(sb: &StringBuilder, n: usize) {
 // sb.deinit(); ... sb.to_string()` pattern - defer fires on panic before to_string, otherwise
 // transfers cleanly.
 pub fn to_string(sb: &StringBuilder) OwnedString {
-    // Ensure room for the null terminator. StringBuilder grows in powers of two, so capacity above
-    // len is the common case and reserve is a no-op.
-    if sb.mem.len == sb.len {
-        sb.reserve(1)
-    }
-
-    const bytes: u8[] = sb.mem.as_slice()
-    bytes[sb.len] = 0
-
     const len = sb.len
     const mem = replace(&sb.mem, unallocated())
     sb.len = 0
-    return from_memory(mem, len, sb.allocator)
+    return from_memory_unsafe(mem, len, sb.allocator)
 }
 
 // Return a copy of the current contents as a null-terminated OwnedString. Allocates from the given
@@ -165,12 +156,9 @@ pub fn to_string(sb: &StringBuilder, allocator: &Allocator) OwnedString {
     if (sb.len > 0) {
         copy_to(sb.as_view().as_raw_bytes(), buf.as_slice())
     }
-    // Null-terminate for C FFI compatibility
-    const out: u8[] = buf.as_slice()
-    out[sb.len] = 0
     const len = sb.len
     sb.len = 0
-    return from_memory(buf, len, allocator)
+    return from_memory_unsafe(buf, len, allocator)
 }
 
 // Reset the builder to empty without freeing its buffer.

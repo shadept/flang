@@ -98,23 +98,37 @@ The self-hosted compiler is its pipeline libraries plus the `compiler` exe. Edge
 
 ## `std.io` layering
 
-Four modules, split by what the caller holds, with every syscall in one place:
+Split by what the caller holds, with every syscall under `std.io.internal`:
 
 ```
-std.io.types         FileKind, FileInfo, FsError        no deps, no syscalls
-std.io.internal.fs   every #foreign + fs.c              raw_* over FsError
-std.io.fs            a path      stat, exists, rename, walk_dir, glob, cwd
-std.io.file          an open File   open/read/write/close, remove_file
-std.io.dir           an open Dir    entries, create_dir, remove_dir
+std.io.types             FileKind, FileInfo, FsError, IoError   no deps, no syscalls
+std.io.internal.fs       filesystem #foreigns + fs.c            raw_* over FsError
+std.io.internal.stream   descriptor #foreigns + stream.c        os_* over IoError
+std.io.fs                a path      stat, exists, rename, walk_dir, glob, cwd
+std.io.file              an open File   open/read/write/close, remove_file
+std.io.dir               an open Dir    entries, create_dir, remove_dir
+std.io.stream            a stream    ReadStream/WriteStream, operations, Text(S)
 ```
 
-`internal.fs` is the only module in the tree that declares `#foreign`, and
+`internal.fs` declares every filesystem `#foreign`, and
 `internal/fs.c` is the only place three per-platform disagreements are
 resolved: errno / Win32 codes (translated to `FsError`), `O_*` open flags
 (selected from a portable mode integer), and NUL-terminated C strings (copied
 from the caller's `String` view, so no caller can forget). `file` and `dir`
 translate `FsError` into `FileError` / `DirError` through one function each,
 so a new errno mapping is added once, in the shim, and lands everywhere.
+
+`std.io.stream` is RFC-049's stream layer. A stream type implements the
+`ReadStream` / `WriteStream` contracts (`try_read` / `try_write`, which never
+wait, and `fd`); `read`, `write`, `read_all`, `read_exact`, `write_all`, `copy`
+and the `Text(S)` reads are written once over them and return operations whose
+`.await()` performs the call. Waiting lives in two private functions,
+`read_once` and `write_once`: on `Ok(null)` they wait for the descriptor and
+retry. Until the reactor lands every wait is a blocking `poll(2)`
+(`internal/stream.c`), inside a concurrent scope or not; on Windows
+descriptors are blocking and the wait returns at once. `internal/stream.c`
+returns raw errno and sorts it into an `IoError` tag, so `Other(errno)` keeps
+the number.
 
 `std.io.types` exists because the lowest module cannot import the ones above
 it, and because a qualified variant (`FileKind.Dir`) only resolves when its

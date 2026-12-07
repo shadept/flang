@@ -6,6 +6,7 @@ import std.allocator
 import std.collections.list
 import std.encoding.utf8
 import std.option
+import std.result
 import std.string_builder
 import std.string_reader
 import std.test
@@ -445,18 +446,52 @@ pub fn view(self: OwnedString) String {
     return .{ ptr = self.mem.ptr, len = self.mem.len - 1 }
 }
 
-// The string held in `mem`: `len` bytes of text followed by a terminator, allocated from
-// `allocator`, which `deinit` gives the block back to. A larger block is shrunk to fit, or copied
-// into one that does when the allocator cannot shrink it.
-pub fn from_memory(mem: move Memory, len: usize, allocator: &Allocator) OwnedString {
+// The bytes `from_memory` refused, handed back for the caller to release.
+pub type Utf8Error = struct {
+    bytes: Memory
+}
+
+// The string whose text is the first `len` bytes of `mem`, a block from `allocator` that `deinit`
+// gives back to. Takes ownership of `mem`. The terminator is written at `len`: a byte already there
+// is overwritten, a block with no room is grown by one, and a larger block is shrunk to fit, or
+// copied into one that does when the allocator cannot resize it.
+//
+// Fails when the text is not valid UTF-8, handing `mem` back inside the error. Panics when `len` is
+// past the end of `mem`.
+pub fn from_memory(
+    mem: move Memory,
+    len: usize,
+    allocator: &Allocator,
+) Result(OwnedString, Utf8Error) {
+    if len > mem.len {
+        panic("from_memory: length past the end of the block")
+    }
+    const bytes: u8[] = mem.as_slice()
+    if !is_valid_utf8(bytes[..len]) {
+        return Err(.{ bytes = move mem })
+    }
+    return Ok(from_memory_unsafe(mem, len, allocator))
+}
+
+// `from_memory` without the UTF-8 check: the caller guarantees the first `len` bytes of `mem` are
+// valid UTF-8. Text that is not breaks every string operation that decodes it.
+//
+// Panics when `len` is past the end of `mem`.
+pub fn from_memory_unsafe(mem: move Memory, len: usize, allocator: &Allocator) OwnedString {
+    if len > mem.len {
+        panic("from_memory: length past the end of the block")
+    }
     const fits = mem.len == len + 1 or allocator.realloc(&mem, len + 1)
     if !fits {
         const exact = allocator.alloc(len + 1, align_of(u8))
             .expect("OwnedString.from_memory: allocation failed")
         const from: u8[] = mem.as_slice()
-        copy_to(from[0..len + 1], exact.as_slice())
+        const to: u8[] = exact.as_slice()
+        copy_to(from[..len], to)
         allocator.dealloc(replace(&mem, exact))
     }
+    const bytes: u8[] = mem.as_slice()
+    bytes[len] = 0
     return .{ mem = move mem, allocator = allocator }
 }
 
@@ -473,9 +508,7 @@ pub fn from_view(s: String, allocator: &Allocator = context.allocator) OwnedStri
     if s.len > 0 {
         copy_to(s.as_raw_bytes(), buf.as_slice())
     }
-    const out: u8[] = buf.as_slice()
-    out[s.len] = 0
-    return from_memory(buf, s.len, allocator)
+    return from_memory_unsafe(buf, s.len, allocator)
 }
 
 // Returns a copy of `s` in `arena`, null-terminated like a literal, valid until the arena is reset
@@ -628,4 +661,40 @@ test "copy_string copies into the arena, null-terminated" {
     assert_eq(copy, "name", "the copy outlives its source")
     assert_eq((copy.ptr + 4usize).*, 0u8, "and ends in a null byte")
     assert_eq(arena.copy_string("").len, 0 as usize, "an empty string copies to an empty string")
+}
+
+test "from_memory adopts valid text and writes its terminator over a byte already there" {
+    let a = context.allocator
+    const block = a.alloc(4, 1).unwrap()
+    const b: u8[] = block.as_slice()
+    copy_to("abc".as_raw_bytes(), b)
+    b[3] = 0
+    const s = from_memory(block, 3, a).unwrap()
+    assert_eq(s.view(), "abc", "the trailing NUL is the terminator, not text")
+    s.deinit()
+}
+
+test "from_memory grows an exact block by its terminator" {
+    let a = context.allocator
+    const block = a.alloc(2, 1).unwrap()
+    const b: u8[] = block.as_slice()
+    copy_to("hi".as_raw_bytes(), b)
+    const s = from_memory(block, 2, a).unwrap()
+    assert_eq(s.view(), "hi", "the same text")
+    s.deinit()
+}
+
+test "from_memory hands invalid UTF-8 back inside the error" {
+    let a = context.allocator
+    const block = a.alloc(2, 1).unwrap()
+    const b: u8[] = block.as_slice()
+    b[0] = 0xC3
+    b[1] = 0x28
+    from_memory(block, 2, a) match {
+        Ok(s) => {
+            s.deinit()
+            assert_true(false, "0xC3 0x28 is not UTF-8")
+        }
+        Err(e) => a.dealloc(e.bytes)
+    }
 }

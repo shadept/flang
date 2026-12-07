@@ -273,7 +273,7 @@ Three types with explicit ownership. All share layout `{ ptr: &u8, len: usize }`
 
 **Container iteration and ownership.** The iterator protocol is defined for copyable elements; an owning element type moves through a container's `drain` (`for x in xs.drain()` hands each element over; a drain is not copyable, and the loop releases it on exit, which puts the untaken tail back, §7.4). A dict lends each entry (`for e in d` binds `&Entry`), since an entry may hold owning keys or values; a set iterates by value and adds `iter_ref`, the split `List` already has. `swap` exchanges two values in place through `&move` slots (§3.2), so an owning `T` moves between two places with no copy, and the sorts compare an owning element in read mode where it lies (`fn(T, T) Ord`, §3.2). What is deliberately not settled yet: relocating owning elements through an adapter chain (docs/known-issues.md).
 
-**OwnedString** - owns its buffer: `struct { mem: Memory, allocator: &Allocator }`, the block holding exactly the text and its terminator. Must be freed via `deinit()`. Follows allocator pattern. Produced by `StringBuilder.to_string()`, `from_view()`, `from_memory()`. A `String` read goes through `s.view()` (`s.view().len`, `s.view().starts_with(p)`); there is no `op_deref`. `op_eq`, `op_cmp`, `hash` and `format` are declared over the text, and `op_eq(OwnedString, String)` lets a dict or set keyed by `OwnedString` be looked up by `String` (RFC-031).
+**OwnedString** - owns its buffer: `struct { mem: Memory, allocator: &Allocator }`, the block holding exactly the text and its terminator. Must be freed via `deinit()`. Follows allocator pattern. Produced by `StringBuilder.to_string()`, `from_view()`, `from_memory()`. `from_memory(mem, len, allocator)` adopts a block whose first `len` bytes are the text: it checks they are valid UTF-8 (handing the block back in a `Utf8Error` when they are not), writes the terminator and fits the block; `from_memory_unsafe` skips the check. A `String` read goes through `s.view()` (`s.view().len`, `s.view().starts_with(p)`); there is no `op_deref`. `op_eq`, `op_cmp`, `hash` and `format` are declared over the text, and `op_eq(OwnedString, String)` lets a dict or set keyed by `OwnedString` be looked up by `String` (RFC-031).
 
 **StringBuilder** — owning, mutable, growable buffer (a `Memory`, so non-copyable: a builder reaches a struct with `move` and a function through `&StringBuilder`). `append()` adds content. `to_string()` transfers buffer to OwnedString (move semantics — builder resets). `as_view()` returns non-owning String view.
 
@@ -282,6 +282,7 @@ Three types with explicit ownership. All share layout `{ ptr: &u8, len: usize }`
 | `OwnedString`   | `String`      | `.view()`                 | Zero-copy             |
 | `String`        | `OwnedString` | `from_view(s, allocator)` | Allocates + copies    |
 | `StringBuilder` | `OwnedString` | `.to_string()`            | Move, shrunk to fit   |
+| `Memory`        | `OwnedString` | `from_memory(m, len, a)`  | Move, validates       |
 | `StringBuilder` | `String`      | `.as_view()`              | Zero-copy (temporary) |
 
 Conversions are always explicit — no implicit coercions between string types.

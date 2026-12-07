@@ -58,6 +58,66 @@ pub fn encode_char(codepoint: char, dest: u8[]) usize {
     return length
 }
 
+// How a run of bytes begins: with a whole valid character of the given width, with the start of one
+// that the bytes end inside, or with bytes that are not valid UTF-8.
+pub type CharStart = enum {
+    Whole(usize)
+    Partial
+    Invalid
+}
+
+// How `bytes`, which must not be empty, begins. Overlong forms, surrogates and code points past
+// U+10FFFF are invalid.
+pub fn char_start(bytes: u8[]) CharStart {
+    const lead = bytes[0]
+    const width: usize = lead match {
+        0x00..=0x7F => return CharStart.Whole(1)
+        0xC2..=0xDF => 2
+        0xE0..=0xEF => 3
+        0xF0..=0xF4 => 4
+        _ => return CharStart.Invalid
+    }
+    // The second byte's range narrows for the leads that would otherwise encode an overlong form, a
+    // surrogate or a code point past U+10FFFF.
+    const lo: u8 = lead match {
+        0xE0 => 0xA0
+        0xF0 => 0x90
+        _ => 0x80
+    }
+    const hi: u8 = lead match {
+        0xED => 0x9F
+        0xF4 => 0x8F
+        _ => 0xBF
+    }
+    let i = 1usize
+    while i < width {
+        if i == bytes.len {
+            return CharStart.Partial
+        }
+        const b = bytes[i]
+        const in_range = if i == 1 { b >= lo and b <= hi } else { b >= 0x80 and b <= 0xBF }
+        if !in_range {
+            return CharStart.Invalid
+        }
+        i = i + 1
+    }
+    return CharStart.Whole(width)
+}
+
+// Whether `bytes` is valid UTF-8 throughout, ending on a whole character.
+pub fn is_valid_utf8(bytes: u8[]) bool {
+    let i = 0usize
+    while i < bytes.len {
+        char_start(bytes[i..]) match {
+            Whole(w) => {
+                i = i + w
+            }
+            _ => return false
+        }
+    }
+    return true
+}
+
 // Tests
 
 test "decode covers all four sequence widths" {
@@ -98,4 +158,30 @@ test "invalid lead byte yields the replacement char, width 1" {
     const d = decode_char(bad as u8[])
     assert_eq(d.0 as u32, 0xFFFD, "replacement char")
     assert_eq(d.1, 1, "resynchronizes on the next byte")
+}
+
+test "char_start sorts whole, partial and invalid starts" {
+    const euro = "€".as_raw_bytes()
+    assert_true(char_start(euro) match { Whole(3) => true, _ => false }, "a whole 3-byte char")
+    assert_true(char_start(euro[..2]) match { Partial => true, _ => false }, "cut short")
+
+    const overlong: [u8; 2] = [0xC0, 0xAF]
+    assert_true(char_start(overlong as u8[]) match { Invalid => true, _ => false }, "overlong")
+    const surrogate: [u8; 3] = [0xED, 0xA0, 0x80]
+    assert_true(char_start(surrogate as u8[]) match { Invalid => true, _ => false }, "surrogate")
+    const past_max: [u8; 4] = [0xF4, 0x90, 0x80, 0x80]
+    assert_true(char_start(past_max as u8[]) match { Invalid => true, _ => false }, "past U+10FFFF")
+    const bad_cont: [u8; 2] = [0xE2, 0x28]
+    assert_true(
+        char_start(bad_cont as u8[]) match { Invalid => true, _ => false },
+        "bad continuation",
+    )
+}
+
+test "is_valid_utf8 accepts whole text and refuses a cut or bad sequence" {
+    const text = "aé€😀".as_raw_bytes()
+    assert_true(is_valid_utf8(text), "every width")
+    assert_true(!is_valid_utf8(text[..text.len - 1]), "ends inside a character")
+    const bad: [u8; 2] = [0xC3, 0x28]
+    assert_true(!is_valid_utf8(bad as u8[]), "bad continuation")
 }

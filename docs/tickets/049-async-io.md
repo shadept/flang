@@ -255,10 +255,13 @@ pub fn close(self: move Text($S))
 - Streams without an open function (sockets from `accept`, child pipes) are wrapped:
   `text(conn, Encoding.Utf8)`.
 
-`string_from_utf8(bytes: move Memory, allocator: &Allocator) Result(OwnedString, Utf8Error)` is
-public too, for a binary payload known to be text. It validates, appends the terminator and wraps
-the block without a copy. On failure the `Memory` comes back inside the error, so it can still be
-released.
+A binary payload known to be text becomes a string through `std.string`'s
+`from_memory(mem: move Memory, len: usize, allocator: &Allocator) Result(OwnedString, Utf8Error)`.
+The text is the first `len` bytes of the block. It validates them, writes the terminator at `len`
+(growing the block by one when it has no room, shrinking it when it has more) and adopts the block.
+On failure the `Memory` comes back inside the error, so it can still be released.
+`from_memory_unsafe` does the same without the check, for callers that already know the bytes are
+valid: `StringBuilder.to_string`, and the text reads after checking the encoding.
 
 ### 4.4 `IoError`
 
@@ -522,7 +525,7 @@ Each phase lands on macOS (kqueue) and Linux (epoll), with colocated tests and i
 program.
 
 0. **Streams and operations, no reactor.** The contracts, the operations and their `.await()`,
-   `IoError`, `Memory` reads, `Text(S)`, `string_from_utf8`, `File` and `FileStream`, and the
+   `IoError`, `Memory` reads, `Text(S)`, a validating `from_memory`, `File` and `FileStream`, and the
    migration of today's `File` callers. Every `.await()` blocks, inside a scope or not.
 1. **Reactor and time.** The reactor, the scheduler hook, parking inside a scope, select arms,
    `sleep`, `with_timeout`. Tests: ordering of sleeps, cancellation of a sleep, a `sleep` arm, the
@@ -563,6 +566,7 @@ to one per worker and leave every API above unchanged.
 | 5 | Timers are a binary heap. |
 | 6 | Examples live in `examples/`, each also driven by a test. |
 | 7 | `File` becomes `FileStream` in phase 0, before the reactor. |
+| 8 | Replaces E: `string_from_utf8` folds into `std.string`'s `from_memory`, which takes the text's length and validates it; `from_memory_unsafe` skips the check (§4.3). |
 
 ## 12. Out of scope
 
