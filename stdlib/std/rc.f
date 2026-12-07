@@ -34,18 +34,19 @@ pub fn rc(value: move $T, allocator: &Allocator = context.allocator) Rc(T) {
 fn new_inner(value: move $T, allocator: &Allocator) &RcInner(T) {
     const block = allocator.alloc(size_of(RcInner(T)), align_of(RcInner(T)))
         .expect("rc: allocation failed")
-    fill_slot(&block, 0, RcInner(T) { ref_count = 1, value = move value })
-    const inner = block.ptr as &RcInner(T)
-    leak(block)
+    const slot: Buffer(RcInner(T)) = typed(block)
+    fill_slot(&slot, 0, RcInner(T) { ref_count = 1, value = move value })
+    const inner = &slot[0]
+    leak(slot)
     return inner
 }
 
 // Rebuilds the block the last count kept, releases its value and frees it.
 fn free_inner(inner: &RcInner($T), allocator: &Allocator) {
-    const block = from_raw(inner as &u8, size_of(RcInner(T)))
-    const last: RcInner(T) = take_slot(&block, 0)
+    const slot: Buffer(RcInner(T)) = typed(from_raw(inner as &u8, size_of(RcInner(T))))
+    const last = take_slot(&slot, 0)
     release(last.value)
-    allocator.dealloc(block)
+    allocator.dealloc(untyped(slot))
 }
 
 // Allocate an Rc with zero-initialized value for in-place fill via op_deref.

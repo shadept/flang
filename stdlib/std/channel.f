@@ -168,7 +168,7 @@ pub fn recv(self: &Channel($T)) RecvOp(T) {
 // Returns `Err(Full(value))` if neither is possible and `Err(Closed(value))` if the channel is
 // closed.
 pub fn try_send(self: &Channel($T), value: move T) Result((), TrySendError(T)) {
-    const s = self.__state.ptr
+    const s = &self.__state[0]
     if s.closed {
         return Err(TrySendError.Closed(move value))
     }
@@ -194,7 +194,7 @@ pub fn try_send(self: &Channel($T), value: move T) Result((), TrySendError(T)) {
 // Returns `Err(Empty)` if no value is ready and the channel is open, and `Err(Closed)` once it is
 // closed and holds no more values.
 pub fn try_recv(self: &Channel($T)) Result(T, TryRecvError) {
-    const s = self.__state.ptr
+    const s = &self.__state[0]
     s.buffer.pop_front() match {
         Some(v) => {
             take_sender(s) match {
@@ -255,7 +255,7 @@ pub fn await(self: move SendOp($T)) Result((), SendError(T)) {
         next = null,
         arm = null,
     }
-    add_sender(ch.__state.ptr, &w)
+    add_sender(&ch.__state[0], &w)
     loop {
         park()
         w.status match {
@@ -266,7 +266,7 @@ pub fn await(self: move SendOp($T)) Result((), SendError(T)) {
             Closed => return Err(SendError.Closed(slot.unwrap()))
             Waiting => {
                 if context.job.is_cancelled() {
-                    remove_sender(ch.__state.ptr, &w)
+                    remove_sender(&ch.__state[0], &w)
                     return Err(SendError.Cancelled(slot.unwrap()))
                 }
             }
@@ -305,7 +305,7 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
         next = null,
         arm = null,
     }
-    add_receiver(ch.__state.ptr, &w)
+    add_receiver(&ch.__state[0], &w)
     loop {
         park()
         w.status match {
@@ -316,7 +316,7 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
             }
             Waiting => {
                 if context.job.is_cancelled() {
-                    remove_receiver(ch.__state.ptr, &w)
+                    remove_receiver(&ch.__state[0], &w)
                     release(received)
                     return Err(RecvError.Cancelled)
                 }
@@ -328,7 +328,7 @@ pub fn await(self: move RecvOp($T)) Result(T, RecvError) {
 // Closes the channel. Waiting receivers fail with `Closed`; waiting senders fail with `Closed` and
 // get their value back. Does nothing if the channel is already closed.
 pub fn close(self: &Channel($T)) {
-    const s = self.__state.ptr
+    const s = &self.__state[0]
     if s.closed {
         return
     }
@@ -355,7 +355,7 @@ pub fn close(self: &Channel($T)) {
 //
 // Panics if a task is still waiting on the channel.
 pub fn deinit(self: move Channel($T)) {
-    const s = self.__state.ptr
+    const s = &self.__state[0]
     if s.senders.is_some() or s.receivers.is_some() {
         panic("channel: released while a task waits on it")
     }
@@ -414,7 +414,7 @@ where F: #scoped fn(move Result(T, RecvError)) R {
         handler = move handler,
         out = self.__result,
     })
-    add_receiver(ch.__state.ptr, &a.waiter)
+    add_receiver(&ch.__state[0], &a.waiter)
 }
 
 // Registers a select arm that sends the operation's value. Its handler takes what `.await()` on the
@@ -469,7 +469,7 @@ where F: #scoped fn(move Result((), SendError(T))) R {
         handler = move handler,
         out = self.__result,
     })
-    add_sender(ch.__state.ptr, &a.waiter)
+    add_sender(&ch.__state[0], &a.waiter)
 }
 
 // RecvArm is a select's arm waiting to receive.
@@ -492,11 +492,11 @@ type SendArm(T, F, R) = struct {
 }
 
 fn withdraw(self: &RecvArm($T, $F, $R)) {
-    remove_receiver(self.channel.__state.ptr, &self.waiter)
+    remove_receiver(&self.channel.__state[0], &self.waiter)
 }
 
 fn finish(self: &RecvArm($T, $F, $R), cancelled: bool) where F: fn(move Result(T, RecvError)) R {
-    remove_receiver(self.channel.__state.ptr, &self.waiter)
+    remove_receiver(&self.channel.__state[0], &self.waiter)
     const outcome = self.outcome(cancelled)
     leak(replace(self.out, Some(self.handler(outcome))))
 }
@@ -513,13 +513,13 @@ fn outcome(self: &RecvArm($T, $F, $R), cancelled: bool) Result(T, RecvError) {
 }
 
 fn withdraw(self: &SendArm($T, $F, $R)) {
-    remove_sender(self.channel.__state.ptr, &self.waiter)
+    remove_sender(&self.channel.__state[0], &self.waiter)
     release(replace(self.waiter.value, null))
 }
 
 fn finish(self: &SendArm($T, $F, $R), cancelled: bool)
 where F: fn(move Result((), SendError(T))) R {
-    remove_sender(self.channel.__state.ptr, &self.waiter)
+    remove_sender(&self.channel.__state[0], &self.waiter)
     const outcome = self.outcome(cancelled)
     leak(replace(self.out, Some(self.handler(outcome))))
 }

@@ -13,8 +13,8 @@ relates: [RFC-005, RFC-028, RFC-031, RFC-033, RFC-043]
 - `Buffer(T)` has no `deinit`: it is data, not an object. Its holder releases the elements it
   keeps and hands the block back to its allocator, as `Memory` holders already did.
 - The checker trusts no module. `take_slot`, `fill_slot` and `relocate` move a value as its bytes
-  (a byte copy, then `leak`), so `core.memory` needs no exemption. They take any `&Buffer($E)` and
-  count in elements of the `T` they move.
+  (a byte copy, then `leak`), so `core.memory` needs no exemption. They take a `&Buffer($T)`;
+  containers hold typed storage (`Buffer(T)`) and reach a slot by indexing it, `b[i]`.
 - `Buffer.ptr` is private by convention only. `OwnedString` keeps `mem: Memory`, and converting a
   `Buffer(T)` of non-copyable `T` to `Memory` (`untyped`) is not refused.
 - `&T?` reads as `Option(&T)`, so a pointer to an optional slot is written `&Option(T)`.

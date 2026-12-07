@@ -572,9 +572,9 @@ pub fn __wait(self: &Selector($R), size: usize, align: usize, ops: ArmOps) &Arm 
 // Moves `record` into the arm's record, which holds nothing yet: `__wait` handed it out of the
 // select's arena, sized for `record`.
 pub fn __fill(self: &Arm, record: move $A) {
-    const m = from_raw(self.__record, size_of(A))
-    fill_slot(&m, 0, record)
-    leak(m)
+    const b: Buffer(A) = typed(from_raw(self.__record, size_of(A)))
+    fill_slot(&b, 0, record)
+    leak(b)
 }
 
 // Makes the arm the select's winner. Returns false if another arm has already won.
@@ -811,7 +811,7 @@ fn cancel_rest(tasks: move List(Task($T))) {
 
 // Frees an emptied list of tasks. `Task` declares no `deinit`, so the list's own cannot be called.
 fn free_tasks(tasks: move List(Task($T))) {
-    tasks.allocator.dealloc(replace(&tasks.__storage.mem, unallocated()))
+    tasks.allocator.dealloc(untyped(replace(&tasks.__storage.mem, typed(unallocated()))))
     leak(tasks)
 }
 
@@ -1074,9 +1074,10 @@ fn arena_place(arena: &ArenaAllocator, value: move $T) &T {
         Some(m) => move m
         None => panic("out of memory for a task")
     }
-    fill_slot(&m, 0, value)
-    const p = m.ptr as &T
-    leak(m)
+    const b: Buffer(T) = typed(m)
+    fill_slot(&b, 0, value)
+    const p = &b[0]
+    leak(b)
     return p
 }
 

@@ -29,7 +29,7 @@ import std.test
 // zero-initialised value is a valid empty list. Elements are owned: `deinit` deinits each before
 // freeing the buffer.
 pub type UnmanagedList(T) = struct {
-    mem: Memory
+    mem: Buffer(T)
     len: usize
 }
 
@@ -103,7 +103,7 @@ pub fn unmanaged_list(capacity: usize, allocator: &Allocator) UnmanagedList($T) 
         capacity * size_of(T),
         align_of(T),
     ).expect("list: allocation failed")
-    return .{ mem = move buf, len = 0usize }
+    return .{ mem = typed(buf), len = 0usize }
 }
 
 // Creates an unmanaged list holding a copy of `source`, in fresh storage sized to its length. An
@@ -117,8 +117,9 @@ pub fn unmanaged_list(source: $T[], allocator: &Allocator) UnmanagedList(T) wher
     }
     const buf = allocator.alloc(source.len * size_of(T), align_of(T))
         .expect("list(copy): allocation failed")
-    copy_to(source, buf.as_slice())
-    return .{ mem = move buf, len = source.len }
+    const mem: Buffer(T) = typed(buf)
+    copy_to(source, mem[0..source.len])
+    return .{ mem = move mem, len = source.len }
 }
 
 // Creates a list with room for `capacity` elements that allocates through `allocator` for its whole
@@ -196,18 +197,18 @@ pub fn reserve(s: &UnmanagedList($T), capacity: usize, allocator: &Allocator) {
     if new_cap < capacity {
         new_cap = capacity
     }
-    const new_bytes: usize = new_cap * elem_size
 
     // Grow through `realloc`, so an allocator that can extend the block in place does no copy. The
     // alloc-move-free path below is the fallback for a `realloc` that declines.
-    if allocator.realloc(&s.mem, new_bytes) {
+    if s.mem.resize(new_cap, allocator) {
         return
     }
 
-    const fresh = allocator.alloc(new_bytes, align_of(T))
+    const block = allocator.alloc(new_cap * elem_size, align_of(T))
         .expect("reserve(List(T), capacity): allocation failed")
-    relocate(slice_from_raw_parts(s.mem.ptr as &T, s.len), fresh.as_slice())
-    allocator.dealloc(replace(&s.mem, fresh))
+    const fresh: Buffer(T) = typed(block)
+    relocate(s.mem[0..s.len], fresh[0..s.len])
+    allocator.dealloc(untyped(replace(&s.mem, fresh)))
 }
 
 // The number of elements the storage holds room for. A zero-size element needs no storage, so there
@@ -216,7 +217,7 @@ pub fn capacity(s: &UnmanagedList($T)) usize {
     if size_of(T) == 0 {
         return s.len + 1
     }
-    return s.mem.len / size_of(T)
+    return s.mem.len
 }
 
 // Appends `value`, growing when full. Panics when the allocation fails.
@@ -235,8 +236,7 @@ pub fn push_all(s: &UnmanagedList($T), xs: T[], allocator: &Allocator) where T: 
         return
     }
     s.reserve(s.len + xs.len, allocator)
-    const slots: T[] = s.mem.as_slice()
-    copy_to(xs, slots[s.len..s.len + xs.len])
+    copy_to(xs, s.mem[s.len..s.len + xs.len])
     s.len = s.len + xs.len
 }
 
@@ -247,8 +247,7 @@ pub fn insert(s: &UnmanagedList($T), index: usize, value: move T, allocator: &Al
         panic("insert(List(T), index): index out of bounds")
     }
     s.reserve(s.len + 1, allocator)
-    const live = slice_from_raw_parts(s.mem.ptr as &T, s.len + 1)
-    relocate(live[index..s.len], live[index + 1..s.len + 1])
+    relocate(s.mem[index..s.len], s.mem[index + 1..s.len + 1])
     fill_slot(&s.mem, index, value)
     s.len = s.len + 1
 }
@@ -260,8 +259,7 @@ pub fn remove_at(s: &UnmanagedList($T), index: usize) T? {
         return null
     }
     const taken: T = take_slot(&s.mem, index)
-    const live = slice_from_raw_parts(s.mem.ptr as &T, s.len)
-    relocate(live[index + 1..s.len], live[index..s.len - 1])
+    relocate(s.mem[index + 1..s.len], s.mem[index..s.len - 1])
     s.len = s.len - 1
     return Some(move taken)
 }
@@ -272,7 +270,7 @@ pub fn deinit(s: move UnmanagedList($T), allocator: &Allocator) {
         const v: T = take_slot(&s.mem, i)
         release(v)
     }
-    allocator.dealloc(s.mem)
+    allocator.dealloc(untyped(s.mem))
 }
 
 // Hands the buffer of `xs`, shrunk to its length, to `arena` and returns the elements as a slice,
@@ -281,7 +279,7 @@ pub fn deinit(s: move UnmanagedList($T), allocator: &Allocator) {
 pub fn freeze(arena: &ArenaAllocator, xs: move UnmanagedList($T)) T[] {
     if xs.capacity() > xs.len {
         let a = arena.allocator()
-        const _shrunk = a.realloc(&xs.mem, xs.len * size_of(T))
+        const _shrunk = xs.mem.resize(xs.len, &a)
     }
     const out = xs.as_slice()
     leak(xs)
@@ -316,8 +314,7 @@ pub fn set(list: &UnmanagedList($T), index: usize, value: T) where T: copyable {
         panic("List: index out of bounds")
     }
 
-    const slot = (list.mem.ptr as &T) + index
-    slot.* = value
+    list.mem[index] = value
 }
 
 // Drops every element, deiniting each. The backing storage is kept for reuse.
@@ -381,7 +378,7 @@ pub fn capacity_bytes(self: &UnmanagedList($T)) usize {
 
 // Returns a view of the live elements. Growth moves the buffer and invalidates the view.
 pub fn as_slice(self: &UnmanagedList($T)) T[] {
-    return slice_from_raw_parts((self.mem.ptr as &T), self.len)
+    return self.mem[0..self.len]
 }
 
 // Returns the element at `index`, or null past the end.
@@ -400,7 +397,7 @@ pub fn op_index_ref(list: &UnmanagedList($T), index: usize) &T {
     if index >= list.len {
         panic("List: index out of bounds")
     }
-    return (list.mem.ptr as &T) + index
+    return &list.mem[index]
 }
 
 // Range indexing: returns a sub-slice of the list's live elements. Out-of-bounds indices are
@@ -756,10 +753,7 @@ pub fn next(self: &Drain($T)) T? {
 pub fn deinit(self: move Drain($T)) {
     const left = self.count - self.taken
     if self.taken > 0 and !self.from_back {
-        relocate(
-            slice_from_raw_parts((self.__list.mem.ptr as &T) + self.taken, left),
-            slice_from_raw_parts((self.__list.mem.ptr as &T), left),
-        )
+        relocate(self.__list.mem[self.taken..self.count], self.__list.mem[0..left])
     }
     self.__list.len = left
     // The list has its elements back: the drain's obligation is met.

@@ -90,6 +90,15 @@ pub fn realloc(allocator: &Allocator, memory: &Memory, new_size: usize) bool {
     return a.vtable.realloc(a.impl, memory, new_size)
 }
 
+// Resize `b` to `count` elements, as `realloc` does for bytes: true with `b` now the resized block,
+// false with it untouched.
+pub fn resize(self: &Buffer($T), count: usize, allocator: &Allocator) bool {
+    let m = untyped(replace(self, typed(unallocated())))
+    const resized = allocator.realloc(&m, count * size_of(T))
+    leak(replace(self, typed(m)))
+    return resized
+}
+
 // Give `memory` back to the allocator that handed it out. A region allocator reclaims it later, all
 // at once. The zero block was never allocated, so no allocator sees it.
 pub fn dealloc(allocator: &Allocator, memory: move Memory) {
@@ -117,9 +126,10 @@ pub fn new(allocator: &Allocator, ty: Type($T)) &T {
 // value, which owns it from here.
 #inline pub fn box(allocator: &Allocator, value: move $T) &T {
     const block = allocator.alloc(size_of(T), align_of(T)).expect("box: allocation failed")
-    fill_slot(&block, 0, value)
-    const slot = block.ptr as &T
-    leak(block)
+    const b: Buffer(T) = typed(block)
+    fill_slot(&b, 0, value)
+    const slot = &b[0]
+    leak(b)
     return slot
 }
 

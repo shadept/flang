@@ -15,7 +15,7 @@ import std.test
 // and `deinit` take one as their last argument, and the same allocator must be passed every time. A
 // zero-initialised value is a valid empty deque. Elements are owned: `deinit` deinits each.
 pub type UnmanagedDeque(T) = struct {
-    mem: Memory
+    mem: Buffer(T)
     head: usize // index of the front element when len > 0
     len: usize
 }
@@ -75,18 +75,18 @@ fn reserve(self: &UnmanagedDeque($T), required: usize, allocator: &Allocator) {
         new_cap = required
     }
 
-    const fresh = allocator.alloc(
+    const block = allocator.alloc(
         new_cap * size_of(T),
         align_of(T),
     ).expect("deque: allocation failed")
-    const slots: T[] = fresh.as_slice()
+    const fresh: Buffer(T) = typed(block)
 
     // The live window moves in logical order, flattened to start at index 0.
     const first = if self.head + self.len <= cap { self.len } else { cap - self.head }
-    relocate(slice_from_raw_parts((self.mem.ptr as &T) + self.head, first), slots[0..first])
+    relocate(self.mem[self.head..self.head + first], fresh[0..first])
     const second = self.len - first
-    relocate(slice_from_raw_parts(self.mem.ptr as &T, second), slots[first..first + second])
-    allocator.dealloc(replace(&self.mem, fresh))
+    relocate(self.mem[0..second], fresh[first..first + second])
+    allocator.dealloc(untyped(replace(&self.mem, fresh)))
     self.head = 0
 }
 
@@ -96,7 +96,7 @@ pub fn capacity(self: &UnmanagedDeque($T)) usize {
     if size_of(T) == 0 {
         return self.len + 1
     }
-    return self.mem.len / size_of(T)
+    return self.mem.len
 }
 
 // Appends `value` at the back, growing when full. The deque owns it from here. Panics when the
@@ -124,7 +124,7 @@ pub fn deinit(self: move UnmanagedDeque($T), allocator: &Allocator) {
         const v: T = take_slot(&self.mem, (self.head + i) % cap)
         release(v)
     }
-    allocator.dealloc(self.mem)
+    allocator.dealloc(untyped(self.mem))
 }
 
 // =============================================================================
@@ -153,9 +153,7 @@ pub fn pop_back(self: &UnmanagedDeque($T)) T? where T: copyable {
         return null
     }
     self.len = self.len - 1
-    const tail = (self.head + self.len) % self.capacity()
-    const slot: &T = (self.mem.ptr as &T) + tail
-    return Some(slot.*)
+    return Some(self.mem[(self.head + self.len) % self.capacity()])
 }
 
 // Returns the front element without removing it, or null when empty.
@@ -163,8 +161,7 @@ pub fn peek_front(self: &UnmanagedDeque($T)) T? where T: copyable {
     if self.len == 0 {
         return null
     }
-    const slot: &T = (self.mem.ptr as &T) + self.head
-    return Some(slot.*)
+    return Some(self.mem[self.head])
 }
 
 // Returns the back element without removing it, or null when empty.
@@ -172,9 +169,7 @@ pub fn peek_back(self: &UnmanagedDeque($T)) T? where T: copyable {
     if self.len == 0 {
         return null
     }
-    const tail = (self.head + self.len - 1) % self.capacity()
-    const slot: &T = (self.mem.ptr as &T) + tail
-    return Some(slot.*)
+    return Some(self.mem[(self.head + self.len - 1) % self.capacity()])
 }
 
 // Drops every element without deiniting any; the buffer is kept for reuse. Elements that own
@@ -212,9 +207,8 @@ pub fn next(it: &DequeIterator($T)) T? where T: copyable {
         return null
     }
     const idx = (it.deque.head + it.current) % it.deque.capacity()
-    const slot: &T = (it.deque.mem.ptr as &T) + idx
     it.current = it.current + 1
-    return Some(slot.*)
+    return Some(it.deque.mem[idx])
 }
 
 // =============================================================================

@@ -32,7 +32,7 @@ pub fn deinit(self: move OrderedEntry($K, $V)) {
 // zero-initialised value is a valid empty dict. Keys and values are owned: `deinit` deinits each.
 pub type UnmanagedOrderedDict(K: Hash + Eq, V) = struct {
     entries: UnmanagedList(OrderedEntry(K, V))
-    index: Memory
+    index: Buffer(usize)
 }
 
 // A map from `K` to `V` that iterates in insertion order and remembers the allocator it grows and
@@ -62,33 +62,24 @@ pub fn ordered_dict(allocator: &Allocator = context.allocator) OrderedDict($K, $
 // Index
 // =============================================================================
 
-fn index_slot(self: &UnmanagedOrderedDict($K, $V), i: usize) &usize {
-    return (self.index.ptr as &usize) + i
-}
-
-// The number of slots in the index.
-fn index_cap(self: &UnmanagedOrderedDict($K, $V)) usize {
-    return self.index.len / size_of(usize)
-}
-
 // Grows the index so one more entry keeps it under a 75% load. Capacity is a power of two.
 fn reserve_index(self: &UnmanagedOrderedDict($K, $V), allocator: &Allocator) {
     const needed = self.entries.len + 1
-    const cap = self.index_cap()
+    const cap = self.index.len
     if cap > 0 and needed * 4 <= cap * 3 {
         return
     }
     const new_cap: usize = if cap == 0 { 8 } else { cap * 2 }
     const fresh = allocator.alloc(new_cap * size_of(usize), align_of(usize))
         .expect("ordered_dict: allocation failed")
-    allocator.dealloc(replace(&self.index, fresh))
+    allocator.dealloc(untyped(replace(&self.index, typed(fresh))))
     self.reindex()
 }
 
 // Rebuilds the index from the entries.
 fn reindex(self: &UnmanagedOrderedDict($K, $V)) {
-    for i in 0..self.index_cap() {
-        self.index_slot(i).* = 0
+    for i in 0..self.index.len {
+        self.index[i] = 0
     }
     for i in 0..self.entries.len {
         self.place(self.entries[i].hash, i)
@@ -96,9 +87,9 @@ fn reindex(self: &UnmanagedOrderedDict($K, $V)) {
 }
 
 fn place(self: &UnmanagedOrderedDict($K, $V), h: usize, pos: usize) {
-    const mask = self.index_cap() - 1
-    for i in 0..self.index_cap() {
-        const slot = self.index_slot((h + i) & mask)
+    const mask = self.index.len - 1
+    for i in 0..self.index.len {
+        const slot = &self.index[(h + i) & mask]
         if slot.* == 0 {
             slot.* = pos + 1
             return
@@ -110,13 +101,13 @@ fn place(self: &UnmanagedOrderedDict($K, $V), h: usize, pos: usize) {
 // The position of the entry whose key equals `key`, or null. `key` is a `K` or a probe whose `hash`
 // and `==` agree with `K`'s.
 fn find(self: &UnmanagedOrderedDict($K, $V), key: $Q) usize? where Q: Hash {
-    if self.index_cap() == 0 {
+    if self.index.len == 0 {
         return null
     }
     const h = key.hash()
-    const mask = self.index_cap() - 1
-    for i in 0..self.index_cap() {
-        const slot = self.index_slot((h + i) & mask).*
+    const mask = self.index.len - 1
+    for i in 0..self.index.len {
+        const slot = self.index[(h + i) & mask]
         if slot == 0 {
             return null
         }
@@ -212,7 +203,7 @@ pub fn add(
 // Deinits every key and value and frees the storage.
 pub fn deinit(self: move UnmanagedOrderedDict($K, $V), allocator: &Allocator) {
     self.entries.deinit(allocator)
-    allocator.dealloc(self.index)
+    allocator.dealloc(untyped(self.index))
 }
 
 // =============================================================================

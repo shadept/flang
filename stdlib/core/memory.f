@@ -4,11 +4,12 @@
 // is only ever a borrow: `as_slice` lends a block as elements of any type.
 //
 // A value behind a reference is exchanged, never taken (RFC-050): `swap`, `replace`, `install`.
-// Storage with slots that are legitimately empty, a container's spare capacity, is reached through
-// `take_slot`, `fill_slot` and `relocate`, which move a value as its bytes, so every transfer the
-// ownership check cannot follow is one of these named calls.
+// Storage with slots that are legitimately empty, a container's spare capacity, is a `Buffer(T)`:
+// indexing reaches a slot, and `take_slot`, `fill_slot` and `relocate` move a value as its bytes,
+// so every transfer the ownership check cannot follow is one of these named calls.
 
 import core.panic
+import core.range
 import core.rtti
 import core.slice
 
@@ -80,21 +81,43 @@ pub fn untyped(b: move Buffer($T)) Memory {
     return out
 }
 
-// Moves the value out of slot `i` of `storage`, counted in elements of `T` from its start, and
-// leaves the slot empty. The caller keeps track of which slots hold a value: taking from an empty
-// one reads uninitialized memory.
+// Slot `i` of `b`. Which slots hold a value is the holder's to track.
+//
+// Panics when `i` is past the slots `b` spans. A zero-size `T` takes no storage, so every index is
+// in range.
 #inline
-pub fn take_slot(storage: &Buffer($E), i: usize) $T {
+pub fn op_index_ref(b: &Buffer($T), i: usize) &T {
+    if size_of(T) != 0 and i >= b.len {
+        panic("buffer: index out of bounds")
+    }
+    return b.ptr + i
+}
+
+// Slots `r.start` up to `r.end` of `b`. Which slots hold a value is the holder's to track.
+//
+// Panics when the range is reversed or reaches past the slots `b` spans. A zero-size `T` takes no
+// storage, so every range is in reach.
+pub fn op_index(b: &Buffer($T), r: Range(usize)) T[] {
+    if r.start > r.end or (size_of(T) != 0 and r.end > b.len) {
+        panic("buffer: range out of bounds")
+    }
+    return slice_from_raw_parts(b.ptr + r.start, r.end - r.start)
+}
+
+// Moves the value out of slot `i` of `storage` and leaves the slot empty. The caller keeps track of
+// which slots hold a value: taking from an empty one reads uninitialized memory.
+#inline
+pub fn take_slot(storage: &Buffer($T), i: usize) T {
     let out: T
-    copy_to(bytes_at((storage.ptr as &T) + i), bytes_at(&out))
+    copy_to(bytes_at(&storage[i]), bytes_at(&out))
     return out
 }
 
-// Moves `value` into slot `i` of `storage`, counted in elements of `T` from its start. The slot
-// must be empty: whatever it held is overwritten, not released.
+// Moves `value` into slot `i` of `storage`. The slot must be empty: whatever it held is
+// overwritten, not released.
 #inline
-pub fn fill_slot(storage: &Buffer($E), i: usize, value: move $T) {
-    copy_to(bytes_at(&value), bytes_at((storage.ptr as &T) + i))
+pub fn fill_slot(storage: &Buffer($T), i: usize, value: move T) {
+    copy_to(bytes_at(&value), bytes_at(&storage[i]))
     leak(value)
 }
 
