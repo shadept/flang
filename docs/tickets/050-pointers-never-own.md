@@ -9,15 +9,22 @@ relates: [RFC-005, RFC-028, RFC-031, RFC-033, RFC-043]
 
 ## Summary
 
-Ownership belongs to values, never to pointers. A type owns something because it is non-copyable,
-and a pointer inside it is only how it reaches what it owns. Two rules follow:
+Today an `owned` pointer field lets its declaring module `move` a value out through the pointer,
+and the checker does not mark the source dead (spec §3.2). Each of these moves is balanced by a
+`leak` written by hand on the owner the checker still treats as live. `Rc`, `Arc`, `Task`,
+`Channel` and the channel waiters all depend on this.
 
-1. **`owned` never marks a reference.** A field whose type holds a reference (`&T`, `&T?`, a slice)
-   cannot be `owned`. A type that needs a pointer and an obligation holds the pointer plainly and
-   takes a `NoCopy` field, or owns its storage through a `Buffer`.
-2. **No ownership enters or leaves storage through a pointer.** Through a reference, a value is
-   exchanged (`replace`, `swap`, `install`), never taken out leaving the slot empty, and never put
-   into a slot that holds nothing. The one exception is the array storage in `core.memory`.
+This RFC removes the untracked move, so only values own and pointers only borrow:
+
+1. **`owned` cannot mark a reference.** A field whose type holds a reference (`&T`, `&T?`, a
+   slice) cannot be `owned` (new error). A type that needs a pointer and is non-copyable holds the
+   pointer as a plain field and adds a `NoCopy` field, or owns its storage through a `Buffer`.
+2. **Through a reference, values are exchanged, never taken or put.** `move p.*` and its
+   keyword-free form through a `move` parameter are refused for every module (E2125 and E2127
+   lose their `owned`/`Memory` exemption), and `=` of a non-copyable value through a reference is
+   refused (E2126). Code uses `replace`, `swap` or `install` instead, which never leave a slot
+   empty (E2137). A slot that may be empty has type `T?`. The one exception is array storage in
+   `core.memory`, reached through named trusted functions.
 
 The stdlib gains a typed owned array, `Buffer(T)`, and `Memory` becomes its type-erased form:
 
