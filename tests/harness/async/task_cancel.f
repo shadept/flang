@@ -1,7 +1,8 @@
 //! TEST: task_cancel
 //! EXIT: 0
 
-// Cancelling a scope reaches its tasks and nested scopes, and a cancelled task's defers run.
+// Cancelling a scope reaches its tasks and nested scopes, a cancelled task's defers run, and
+// awaiting a task that finished cancelled reports Cancelled.
 
 import std.result
 import std.task
@@ -20,7 +21,7 @@ fn worker(log: &Log) i32 {
     }
 }
 
-fn nested_watcher(log: &Log) i32 {
+fn nested_watcher(log: &Log) bool {
     return concurrent {
         scope
             .spawn {
@@ -28,9 +29,10 @@ fn nested_watcher(log: &Log) i32 {
                     yield_now() ?? break
                 }
                 log.inner_saw = context.job.is_cancelled()
-                2
+                2i32
             }
             .await()
+            .is_err()
     }
 }
 
@@ -44,13 +46,13 @@ fn cancel_after_rounds(s: &Scope) i32 {
 
 pub fn main() i32 {
     let log: Log = Log { cleaned = 0, rounds = 0, inner_saw = false }
-    const total: i32 = concurrent {
+    const cancelled: bool = concurrent {
         const w: Task(i32) = scope.spawn { worker(&log) }
-        const n: Task(i32) = scope.spawn { nested_watcher(&log) }
+        const n: Task(bool) = scope.spawn { nested_watcher(&log) }
         const c: Task(i32) = scope.spawn { cancel_after_rounds(scope) }
-        w.await() + n.await() + c.await()
+        w.await().is_err() and n.await().is_err() and c.await().is_err()
     }
-    if total != 7 {
+    if !cancelled {
         return 1
     }
     if log.cleaned != 1 {

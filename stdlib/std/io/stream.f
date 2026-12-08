@@ -1070,16 +1070,21 @@ test "cancelling a parked read returns Cancelled" {
     let w = move p.w
     defer r.close()
     defer w.close()
-    const got = concurrent {
-        const t = scope.spawn {
-            let buf = [0u8; 8]
-            r.read(buf).await()
-        }
+    let stopped = false
+    concurrent {
+        scope.launch { stopped = __stream_test_read_cancelled(&r) }
         let _y = yield_now()
-        t.cancel()
-        t.await()
+        scope.cancel()
     }
-    assert_true(got.unwrap_err() match { Cancelled => true, _ => false }, "the read stopped")
+    assert_true(stopped, "the read stopped with Cancelled")
+}
+
+fn __stream_test_read_cancelled(r: &PipeEnd) bool {
+    let buf = [0u8; 8]
+    return r.read(buf).await().unwrap_err() match {
+        Cancelled => true
+        _ => false
+    }
 }
 
 test "a read arm loses to a sleep while the pipe is empty, then wins once it is not" {

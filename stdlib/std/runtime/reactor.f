@@ -562,13 +562,13 @@ test "sleeps wake in deadline order, and run side by side" {
 
 test "a cancelled sleep returns Cancelled without waiting it out" {
     const start = monotonic_ns()
-    const r = concurrent {
-        const t = scope.spawn { sleep(seconds(10)).await() }
+    let cancelled = false
+    concurrent {
+        scope.launch { cancelled = sleep(seconds(10)).await().is_err() }
         let _y = yield_now()
-        t.cancel()
-        t.await()
+        scope.cancel()
     }
-    assert_true(r.is_err(), "the sleep reports the cancellation")
+    assert_true(cancelled, "the sleep reports the cancellation")
     assert_true(monotonic_ns() - start < 5_000_000_000u64, "it stopped at the cancel")
 }
 

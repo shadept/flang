@@ -1,6 +1,7 @@
 //! TEST: task_unawaited_result_released
 //! EXIT: 2
 
+import std.result
 import std.task
 
 type Token = struct {
@@ -25,7 +26,7 @@ pub fn main() i32 {
         const ignored: Task(Token) = scope.spawn { token(&released) }
         leak(ignored)
         const awaited: Task(Token) = scope.spawn { token(&released) }
-        awaited.await().deinit()
+        awaited.await().unwrap().deinit()
     }
     return released
 }

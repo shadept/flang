@@ -31,7 +31,7 @@ the same method names on both.
 | Pipes and processes | `Child` pipes are streams, and `child.wait()` is an operation on the exit. |
 | `std.net` | TCP listener and stream, socket addresses, no DNS. |
 | Signals | `wait_signal(Signal.Interrupt)` is an operation that completes when the signal arrives. |
-| `max_tasks` | A scope option. Starting a task while the scope is full parks the starter. |
+| `max_concurrency` | A scope option. Starting a task while the scope is full parks the starter. |
 | `launch(value)` | Moves an owned value into a task, as its lambda's parameter. |
 | `blocking { }` | Later phase: runs a closure on a pool thread while the task parks. |
 
@@ -371,15 +371,16 @@ pub fn close(self: move TcpStream)
 
 ## 7. Task additions
 
-### 7.1 `max_tasks`
+### 7.1 `max_concurrency`
 
 ```flang
-concurrent(max_tasks = 64) { ... }
+concurrent(max_concurrency = 64) { ... }
 ```
 
-Once the scope has `max_tasks` live tasks, `spawn` and `launch` park the caller until one finishes
-or the scope is cancelled. That is the backpressure an accept loop needs: it stops accepting while
-the scope is full, and the kernel's listen backlog absorbs the rest. `fan -j N` is the same option.
+Once the scope has `max_concurrency` running tasks, `spawn` and `launch` park the caller until one
+finishes. A task started without parking, a lazy one or that of a caller cancelled while parked,
+waits in line instead, so the limit always holds. That is the backpressure an accept loop needs: it
+stops accepting while the scope is full, and the kernel's listen backlog absorbs the rest. `fan -j N` is the same option.
 The default is unlimited, so current scopes are unchanged. Kotlin and Go use a semaphore for this.
 A scope option is less surface, because the limit lives where the tasks do.
 
@@ -447,7 +448,7 @@ fn run_one(line: String, timeout: Duration) i32 {
 pub fn main() i32 {
     const opts = parse_options()
     let failed = 0
-    concurrent(max_tasks = opts.jobs) {
+    concurrent(max_concurrency = opts.jobs) {
         for &line in opts.commands {
             scope.launch {
                 if run_one(line, opts.timeout) != 0 {
@@ -467,7 +468,7 @@ It exercises the following:
 
 - `launch` in a loop, freed as each task ends (SH-130).
 - `#scoped` captures: `line` is copied per iteration, while `failed` and `opts` are borrowed.
-- `max_tasks` as the J limit.
+- `max_concurrency` as the J limit.
 - `with_timeout` cancelling IO.
 - Process exit as a reactor event.
 - Fail-fast through `scope.cancel()`.
@@ -493,7 +494,7 @@ fn serve(conn: move TcpStream) {
 pub fn main() i32 {
     let listener = listen_tcp(parse_socket_addr("127.0.0.1:7000").unwrap()).unwrap()
     defer listener.close()
-    concurrent(max_tasks = 1024) {
+    concurrent(max_concurrency = 1024) {
         loop {
             const accepted = select {
                 on(listener.accept()) { it }
@@ -531,7 +532,7 @@ program.
 1. **Reactor and time.** The reactor, the scheduler hook, parking inside a scope, select arms,
    `sleep`, `with_timeout`. Tests: ordering of sleeps, cancellation of a sleep, a `sleep` arm, the
    "nothing will finish" panic still firing.
-2. **Processes and `fan`.** Non-blocking pipes as streams, `child.wait()` as an operation, `max_tasks`, `launch(value)` and
+2. **Processes and `fan`.** Non-blocking pipes as streams, `child.wait()` as an operation, `max_concurrency`, `launch(value)` and
    `spawn(value)`. Ships `examples/fan`.
 3. **`std.net`, signals and `echo`.** Supersedes SH-71. Ships `examples/echo`. Its test is a client
    task in the same scope.
@@ -561,7 +562,7 @@ to one per worker and leave every API above unchanged.
 | # | Decision |
 | --- | --- |
 | 1 | Only primitive operations are `select` arms (§1). |
-| 2 | Backpressure is the `max_tasks` scope option. |
+| 2 | Backpressure is the `max_concurrency` scope option. |
 | 3 | Owned values reach a task through the `launch(value)` / `spawn(value)` overloads. |
 | 4 | kqueue and epoll from phase 1. On Windows every `.await()` blocks, as outside a scope. |
 | 5 | Timers are a binary heap. |

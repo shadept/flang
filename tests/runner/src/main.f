@@ -10,6 +10,7 @@
 //   - the process exits non-zero when anything failed
 
 import std.io.print
+import std.result
 import std.task
 import std.test
 
@@ -35,6 +36,7 @@ test "a panic inside a task" {
         scope
             .spawn { fixture_task_panics() }
             .await()
+            .unwrap()
     }
     assert_eq(n, 0i32, "unreachable")
 }

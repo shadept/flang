@@ -684,7 +684,7 @@ test "owned values move through a channel without leaking" {
         const tx = scope.spawn { __channel_test_send_words(&ch) }
         const rx = scope.spawn { __channel_test_total_len(&ch) }
         let _sent = tx.await()
-        rx.await()
+        rx.await().unwrap()
     }
     ch.deinit()
     assert_eq(total, 14usize, "alpha + beta + gamma")
@@ -773,7 +773,7 @@ test "a select's send completes when a receiver arrives" {
                 2
             } }
         }
-        which * 100 + rx.await()
+        which * 100 + rx.await().unwrap()
     }
     out.deinit()
     idle.deinit()
@@ -814,11 +814,11 @@ test "a closed channel completes a select arm with Closed" {
 test "cancelling the scope ends a waiting select with Cancelled" {
     let a: Channel(i32) = channel()
     let b: Channel(i32) = channel()
-    const got = concurrent {
-        const t = scope.spawn { __channel_test_select_two(&a, &b) }
+    let got = 0
+    concurrent {
+        scope.launch { got = __channel_test_select_two(&a, &b) }
         let _y = yield_now()
         scope.cancel()
-        t.await()
     }
     a.deinit()
     b.deinit()

@@ -2,10 +2,11 @@
 //
 // `concurrent` opens a scope: it runs a body with the scope and returns the body's value once every
 // task the scope started has finished. Inside the body, `spawn` starts a task and returns a `Task`,
-// whose `await` yields the task's result; `launch` starts a task that has no result, and `join`
-// waits for every task the scope started. Called outside any scope, `concurrent` starts the runtime
-// and blocks the calling thread; called inside a task, it opens a nested scope and blocks only that
-// task.
+// whose `await` yields the task's result, or `Cancelled` if its job was cancelled by the time it
+// finished; `launch` starts a task that has no result, and `join` waits for every task the scope
+// started. A task whose job is cancelled before it starts never runs. Called outside any scope,
+// `concurrent` starts the runtime and blocks the calling thread; called inside a task, it opens a
+// nested scope and blocks only that task.
 //
 // `select` waits for the first of several operations: tasks finishing, channel operations, and the
 // reactor's operations (std.runtime.reactor), which this module exports: `sleep`, `readable` and
@@ -100,6 +101,8 @@ pub type Task(T) = struct {
 type TaskStatus = enum {
     Free
     Lazy
+    // Started while its scope ran as many tasks as it allows: it starts when one finishes.
+    Queued
     Started
     Done
 }
@@ -111,6 +114,9 @@ type TaskRecord = struct {
     status: TaskStatus
     // Whether the task's function ended in a panic.
     panicked: bool
+    // Whether the task's job was cancelled when it finished, or it never ran because it was: its
+    // result is then released, not returned.
+    cancelled: bool
     scope: &ScopeRecord?
     // The coroutine running the task, or null before it starts and after it finishes.
     coroutine: &Coroutine?
@@ -133,6 +139,8 @@ type TaskRecord = struct {
     // The neighbours in the scope's task list while in use; `next` links the free list.
     prev: u32
     next: u32
+    // The next task in its scope's queue while queued.
+    next_queued: u32
 }
 
 // ScopeRecord is the runtime's record of one open scope.
@@ -146,11 +154,27 @@ type ScopeRecord = struct {
     panicked: bool
     // The first record of the scope's task list.
     tasks: u32
+    // The most started tasks that may run at once, or null for no limit.
+    max_concurrency: usize?
+    // The coroutines parked in `spawn` or `launch` until a task finishes.
+    starters: &Starter?
+    // The queued tasks, first to start first. Non-empty only while the scope is full.
+    queue_head: u32
+    queue_tail: u32
     // The coroutine running the scope's body.
     opener: &Coroutine?
     // The next scope in the list of open scopes.
     next_open: &ScopeRecord?
     next_free: &ScopeRecord?
+}
+
+// Starter is a coroutine parked until its scope runs fewer tasks than it allows. It lives in the
+// parked frame.
+type Starter = struct {
+    coroutine: &Coroutine
+    next: &Starter?
+    // Whether it is in its scope's list; a finishing task takes every starter out as it wakes them.
+    queued: bool
 }
 
 // TaskSlot holds a spawned task's job and function and, once it has run, its result. `temp` is the
@@ -168,10 +192,29 @@ type LaunchSlot(F) = struct {
     body: F
 }
 
+// ValueTaskSlot is a TaskSlot whose function takes `value`, moved in when the task is spawned and
+// out when it runs.
+type ValueTaskSlot(T, A, F) = struct {
+    job: Job
+    temp: Allocator
+    value: A?
+    body: F
+    result: T?
+}
+
+// ValueLaunchSlot is a LaunchSlot whose function takes `value`, moved in when the task is launched
+// and out when it runs.
+type ValueLaunchSlot(A, F) = struct {
+    temp: Allocator
+    value: A?
+    body: F
+}
+
 // RootSlot holds the body of an outermost scope until the coroutine running it takes it, and then
 // its value.
 type RootSlot(F, R) = struct {
     start: Start
+    max_concurrency: usize?
     body: Option(F)
     result: R?
 }
@@ -213,20 +256,51 @@ const task_pools = TaskPools {
 //
 // Panics if a task of the scope panicked, or if the scope can never finish.
 pub fn concurrent(#it(scope) body: move $F) R where F: owned fn(&Scope) $R {
-    return concurrent(Start.Eager, body)
+    return enter(Start.Eager, null, body)
 }
 
 // Runs `body` like `concurrent(body)`, with `start` as the scope's default start mode.
 pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&Scope) $R {
+    return enter(start, null, body)
+}
+
+// Runs `body` like `concurrent(body)`, with at most `max_concurrency` of the scope's tasks running
+// at once. While that many run, `spawn` and `launch` park the caller until one finishes. A task
+// started meanwhile without parking waits in line and starts as running tasks finish, first come
+// first served: a lazy task started by `start`, `await` or a select, or the task of a caller that
+// stopped parking because it was cancelled. A lazy task counts once it starts.
+//
+// Panics if `max_concurrency` is zero.
+pub fn concurrent(max_concurrency: usize, #it(scope) body: move $F) R where F: owned fn(&Scope) $R {
+    return concurrent(Start.Eager, max_concurrency, body)
+}
+
+// Runs `body` like `concurrent(max_concurrency, body)`, with `start` as the scope's default start
+// mode.
+//
+// Panics if `max_concurrency` is zero.
+pub fn concurrent(start: Start, max_concurrency: usize, #it(scope) body: move $F) R
+where F: owned fn(&Scope) $R {
+    if max_concurrency == 0 {
+        panic("concurrent: max_concurrency must be at least 1")
+    }
+    return enter(start, Some(max_concurrency), body)
+}
+
+fn enter(start: Start, max_concurrency: usize?, body: move $F) R where F: owned fn(&Scope) $R {
     if current_coroutine().is_some() {
-        return run_scope(start, body)
+        return run_scope(start, max_concurrency, body)
     }
     let root: RootSlot(F, R)
     root.start = start
+    root.max_concurrency = max_concurrency
     leak(replace(&root.body, Some(move body)))
     const entry: fn(&u8) = { p: &u8 =>
         const r = p as &RootSlot(F, R)
-        leak(replace(&r.result, Some(run_scope(r.start, replace(&r.body, null).unwrap()))))
+        leak(replace(
+            &r.result,
+            Some(run_scope(r.start, r.max_concurrency, replace(&r.body, null).unwrap())),
+        ))
     }
     const c = spawn(entry, &root as &u8)
     __run_until_idle()
@@ -246,27 +320,31 @@ pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&S
 // the scope is cancelled: from then on `body`'s operations return their cancellation errors, and
 // whatever `body` returns is released.
 pub fn with_timeout(d: Duration, body: move $F) T? where F: owned fn() $T {
-    return concurrent {
-        const timer = scope.spawn { cancel_after(d, scope) }
+    const out: T? = concurrent {
+        let fired = false
+        const timer = scope.spawn { cancel_after(d, scope, &fired) }
         const r = body()
         timer.cancel()
-        let out: T? = null
-        if timer.await() {
+        let _timer = timer.await()
+        let got: T? = null
+        if fired {
             release(r)
         } else {
-            out = Some(move r)
+            got = Some(move r)
         }
-        out
+        got
     }
+    release(body)
+    return out
 }
 
-// Cancels the scope once `d` has elapsed, and returns whether it did.
-fn cancel_after(d: Duration, scope: &Scope) bool {
+// Cancels the scope once `d` has elapsed, and records that it did.
+fn cancel_after(d: Duration, scope: &Scope, fired: &bool) {
     if sleep(d).await().is_err() {
-        return false
+        return
     }
+    fired.* = true
     scope.cancel()
-    return true
 }
 
 // Starts `body` as a task of the scope, in the scope's default start mode, and returns a handle to
@@ -281,6 +359,9 @@ pub fn spawn(self: &Scope, body: move $F) Task($T) where F: #scoped fn() T {
 pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scoped fn() T {
     const entry: fn(&u8) = { p: &u8 => run_spawned(p as &TaskSlot(T, F)) }
     const drop: fn(&u8) = { p: &u8 => release(replace(&(p as &TaskSlot(T, F)).result, null)) }
+    if start == Start.Eager {
+        wait_for_room(self.__record)
+    }
     const arena = acquire_arena()
     const slot = arena_place(
         &arena.arena,
@@ -292,24 +373,73 @@ pub fn spawn(self: &Scope, start: Start, body: move $F) Task($T) where F: #scope
         },
     )
     const i = add_task(self, &slot.job, entry, drop, slot as &u8, arena, true)
-    const gen = task_record(i).gen
-    start match {
-        Eager => start_task(i)
-        Lazy => {}
+    return self.begin(start, i, &slot.result)
+}
+
+// Starts `body` as a task of the scope, in the scope's default start mode, with `value` moved into
+// it as the body's argument, and returns a handle to its result. A lazy task that never runs
+// releases `value` when its scope ends.
+pub fn spawn(self: &Scope, value: move $A, body: move $F) Task($T) where F: #scoped fn(move A) T {
+    const entry: fn(&u8) = { p: &u8 => run_spawned_with(p as &ValueTaskSlot(T, A, F)) }
+    const drop: fn(&u8) = { p: &u8 =>
+        const slot = p as &ValueTaskSlot(T, A, F)
+        release(replace(&slot.result, null))
+        release(replace(&slot.value, null))
     }
-    return .{ __result = &slot.result, __index = i, __gen = gen, __unique = no_copy() }
+    if self.__start == Start.Eager {
+        wait_for_room(self.__record)
+    }
+    const arena = acquire_arena()
+    const slot = arena_place(
+        &arena.arena,
+        ValueTaskSlot(T, A, F) {
+            job = Job { parent = Some(&self.__record.job), cancelled = false },
+            temp = allocator(&arena.arena),
+            value = Some(move value),
+            body = move body,
+            result = null,
+        },
+    )
+    const i = add_task(self, &slot.job, entry, drop, slot as &u8, arena, true)
+    return self.begin(self.__start, i, &slot.result)
 }
 
 // Starts `body` as a task of the scope that has no result. The task is runnable at once, whatever
 // the scope's default start mode; `join` waits for it.
 pub fn launch(self: &Scope, body: move $F) where F: #scoped fn() {
     const entry: fn(&u8) = { p: &u8 => run_launched(p as &LaunchSlot(F)) }
+    wait_for_room(self.__record)
     const arena = acquire_arena()
     const slot = arena_place(
         &arena.arena,
         LaunchSlot(F) { temp = allocator(&arena.arena), body = move body },
     )
     start_task(add_task(self, &self.__record.job, entry, drop_nothing, slot as &u8, arena, false))
+}
+
+// Starts `body` like `launch(body)`, with `value` moved into the task as the body's argument.
+pub fn launch(self: &Scope, value: move $A, body: move $F) where F: #scoped fn(move A) {
+    const entry: fn(&u8) = { p: &u8 => run_launched_with(p as &ValueLaunchSlot(A, F)) }
+    const drop: fn(&u8) = { p: &u8 => release(replace(&(p as &ValueLaunchSlot(A, F)).value, null)) }
+    wait_for_room(self.__record)
+    const arena = acquire_arena()
+    const slot = arena_place(
+        &arena.arena,
+        ValueLaunchSlot(A, F) {
+            temp = allocator(&arena.arena),
+            value = Some(move value),
+            body = move body,
+        },
+    )
+    start_task(add_task(self, &self.__record.job, entry, drop, slot as &u8, arena, false))
+}
+
+fn begin(self: &Scope, start: Start, i: u32, result: &Option($T)) Task(T) {
+    const gen = task_record(i).gen
+    if start == Start.Eager {
+        start_task(i)
+    }
+    return .{ __result = result, __index = i, __gen = gen, __unique = no_copy() }
 }
 
 fn drop_nothing(slot: &u8) {}
@@ -321,9 +451,68 @@ fn run_spawned(slot: &TaskSlot($T, $F)) where F: fn() T {
     }
 }
 
+fn run_spawned_with(slot: &ValueTaskSlot($T, $A, $F)) where F: fn(move A) T {
+    context(job = &slot.job, temp_allocator = &slot.temp) {
+        const value = replace(&slot.value, null).unwrap()
+        leak(replace(&slot.result, Some(slot.body(value))))
+    }
+}
+
 fn run_launched(slot: &LaunchSlot($F)) where F: fn() {
     context(temp_allocator = &slot.temp) {
         slot.body()
+    }
+}
+
+fn run_launched_with(slot: &ValueLaunchSlot($A, $F)) where F: fn(move A) {
+    context(temp_allocator = &slot.temp) {
+        const value = replace(&slot.value, null).unwrap()
+        slot.body(value)
+    }
+}
+
+// Parks the calling coroutine while the scope runs as many tasks as it allows. Returns once the
+// caller is cancelled, leaving its task to wait in line.
+fn wait_for_room(s: &ScopeRecord) {
+    if !s.full() {
+        return
+    }
+    let me = Starter { coroutine = current_coroutine().unwrap(), next = null, queued = false }
+    while s.full() and !context.job.is_cancelled() {
+        if !me.queued {
+            me.next = s.starters
+            s.starters = Some(&me)
+            me.queued = true
+        }
+        park()
+    }
+    if me.queued {
+        unqueue(s, &me)
+    }
+}
+
+// Wakes every parked starter of the scope, each to check again for room.
+fn wake_starters(s: &ScopeRecord) {
+    let at = s.starters
+    s.starters = null
+    loop {
+        const w = at ?? break
+        at = w.next
+        w.queued = false
+        w.coroutine.wake()
+    }
+}
+
+#allow(W2004)
+fn unqueue(s: &ScopeRecord, w: &Starter) {
+    let place = &s.starters
+    loop {
+        const at = place.* ?? return
+        if (at as usize) == (w as usize) {
+            place.* = w.next
+            return
+        }
+        place = &at.next
     }
 }
 
@@ -341,20 +530,27 @@ pub fn start(self: &Task($T)) {
 }
 
 // Blocks the calling task until the task has finished, then returns its result. A lazy task is
-// started first. Returns at once if the task has already finished.
+// started first. Returns at once if the task has already finished. Returns `Err(Cancelled)` if the
+// task's job was cancelled by the time it finished, releasing what it returned; a task cancelled
+// before it started never runs.
 //
 // Panics if the task's scope has ended, if called outside every scope, or if the task panicked.
-pub fn await(self: move Task($T)) T {
+pub fn await(self: move Task($T)) Result(T, Cancelled) {
     await_task(self.__index, self.__gen) match {
         0 => {}
         1 => panic("await: the task's scope has ended")
         2 => panic("await: outside a concurrent scope")
         _ => panic("await: the task panicked")
     }
-    const r = replace(self.__result, null).unwrap()
+    const cancelled = task_record(self.__index).cancelled
+    const r = replace(self.__result, null)
     free_task(self.__index)
     leak(self)
-    return r
+    if cancelled {
+        release(r)
+        return Err(Cancelled {})
+    }
+    return Ok(r.unwrap())
 }
 
 // Blocks the calling task until every task the scope started has finished. Returns at once if none
@@ -739,12 +935,12 @@ fn release_arena(a: &PooledArena) {
     task_pools.free_arenas = Some(a)
 }
 
-// Returns the result of the first of `tasks` to finish, then cancels the others and waits for them,
-// releasing their results. Lazy tasks are started.
+// Returns what awaiting the first of `tasks` to finish returns, then cancels the others and waits
+// for them, releasing their results. Lazy tasks are started.
 //
 // Panics if `tasks` is empty, if called outside every scope, if a task's scope has ended, or if the
 // winning task panicked.
-pub fn race(tasks: move List(Task($T))) T {
+pub fn race(tasks: move List(Task($T))) Result(T, Cancelled) {
     const i = first_done(&tasks)
     const winner = tasks.remove_at(i).unwrap()
     cancel_rest(tasks)
@@ -753,7 +949,7 @@ pub fn race(tasks: move List(Task($T))) T {
 
 // Runs `first` and `second` as tasks of a new scope and returns the result of the one that finishes
 // first. The other is cancelled; its result is released once it returns.
-pub fn race(first: fn() $T, second: fn() T) T {
+pub fn race(first: fn() $T, second: fn() T) Result(T, Cancelled) {
     return concurrent {
         let tasks = list(2)
         tasks.push(scope.spawn(Start.Eager, first))
@@ -763,25 +959,32 @@ pub fn race(first: fn() $T, second: fn() T) T {
 }
 
 // Returns the first `Ok` result of `tasks`, in the order they finish, then cancels the others and
-// waits for them, releasing their results. If every task fails, returns the error of the last to
-// finish and releases the others. Lazy tasks are started.
+// waits for them, releasing their results. If none succeeds, returns the result of the last to
+// fail, or `Err(Cancelled)` when every task was cancelled. Lazy tasks are started.
 //
 // Panics if `tasks` is empty, if called outside every scope, if a task's scope has ended, or if an
 // awaited task panicked.
-pub fn any(tasks: move List(Task(Result($T, $E)))) Result(T, E) {
+pub fn any(tasks: move List(Task(Result($T, $E)))) Result(Result(T, E), Cancelled) {
+    let failed: Result(T, E)? = null
     loop {
         const i = first_done(&tasks)
-        const r = tasks.remove_at(i).unwrap().await()
+        tasks.remove_at(i).unwrap().await() match {
+            Ok(r) => r match {
+                Ok(v) => {
+                    release(failed)
+                    cancel_rest(tasks)
+                    return Ok(Ok(move v))
+                }
+                Err(e) => release(replace(&failed, Some(Err(move e))))
+            }
+            Err(_) => {}
+        }
         if tasks.len == 0 {
             free_tasks(tasks)
-            return r
-        }
-        r match {
-            Ok(v) => {
-                cancel_rest(tasks)
-                return Ok(move v)
+            return failed match {
+                Some(r) => Ok(move r)
+                None => Err(Cancelled {})
             }
-            Err(e) => release(e)
         }
     }
 }
@@ -847,8 +1050,8 @@ fn free_tasks(tasks: move List(Task($T))) {
 
 // The body is released inside the scope's context, once its tasks have finished: its top-scope
 // defers run under the context its call ran in, and nothing it started still reads its frame.
-fn run_scope(start: Start, body: move $F) R where F: owned fn(&Scope) $R {
-    const record = acquire_scope(context.job)
+fn run_scope(start: Start, max_concurrency: usize?, body: move $F) R where F: owned fn(&Scope) $R {
+    const record = acquire_scope(context.job, max_concurrency)
     context(job = &record.job) {
         let s = Scope { __record = record, __ctx = context_address(), __start = start }
         const r = body(&s)
@@ -928,6 +1131,7 @@ fn add_task(
     r.status = TaskStatus.Lazy
     r.job = job
     r.panicked = false
+    r.cancelled = false
     r.scope = Some(scope.__record)
     r.coroutine = null
     r.awaiter = null
@@ -962,7 +1166,64 @@ fn free_task(i: u32) {
     release_task(i)
 }
 
+// Runs the task, queues it while its scope is full, or skips it if its job is cancelled.
 fn start_task(i: u32) {
+    const r = task_record(i)
+    if r.job.is_cancelled() {
+        skip_task(i)
+        return
+    }
+    const s = r.scope.unwrap()
+    if s.full() {
+        enqueue(s, i)
+        return
+    }
+    run_task(i)
+}
+
+fn enqueue(s: &ScopeRecord, i: u32) {
+    const r = task_record(i)
+    r.status = TaskStatus.Queued
+    r.next_queued = NO_TASK
+    if s.queue_tail == NO_TASK {
+        s.queue_head = i
+    } else {
+        task_record(s.queue_tail).next_queued = i
+    }
+    s.queue_tail = i
+}
+
+// Finishes a task that has not started, without running it, because its job is cancelled.
+fn skip_task(i: u32) {
+    const r = task_record(i)
+    r.status = TaskStatus.Done
+    r.cancelled = true
+    r.awaiter match {
+        Some(a) => a.wake()
+        None => {}
+    }
+    if !r.handle {
+        free_task(i)
+    }
+}
+
+// Skips every queued task of the scope whose job is cancelled.
+fn skip_cancelled_queued(s: &ScopeRecord) {
+    let i = s.queue_head
+    s.queue_head = NO_TASK
+    s.queue_tail = NO_TASK
+    while i != NO_TASK {
+        const next = task_record(i).next_queued
+        if task_record(i).job.is_cancelled() {
+            skip_task(i)
+        } else {
+            enqueue(s, i)
+        }
+        i = next
+    }
+}
+
+fn run_task(i: u32) {
     const r = task_record(i)
     r.status = TaskStatus.Started
     const c = __spawn_in(r.entry, r.slot, r.ctx, task_done, i as u64)
@@ -971,10 +1232,30 @@ fn start_task(i: u32) {
     s.live = s.live + 1
 }
 
+fn full(self: &ScopeRecord) bool {
+    return self.max_concurrency match {
+        Some(max) => self.live >= max
+        None => false
+    }
+}
+
+// Starts queued tasks, first come first served, in the room a finished task left.
+fn run_queued(s: &ScopeRecord) {
+    while !s.full() and s.queue_head != NO_TASK {
+        const i = s.queue_head
+        s.queue_head = task_record(i).next_queued
+        if s.queue_head == NO_TASK {
+            s.queue_tail = NO_TASK
+        }
+        start_task(i)
+    }
+}
+
 fn task_done(c: &Coroutine) {
     const r = task_record(c.tag as u32)
     r.status = TaskStatus.Done
     r.panicked = c.panicked
+    r.cancelled = r.job.is_cancelled()
     r.coroutine = null
     c.deinit()
     const s = r.scope.unwrap()
@@ -982,6 +1263,10 @@ fn task_done(c: &Coroutine) {
         s.panicked = true
     }
     s.live = s.live - 1
+    run_queued(s)
+    if !s.full() {
+        wake_starters(s)
+    }
     if s.live == 0 {
         s.joiner match {
             Some(j) => {
@@ -1028,8 +1313,8 @@ fn await_task(i: u32, gen: u64) i32 {
 fn ignore_done(c: &Coroutine) {}
 
 // Wakes every coroutine of an open scope whose job is now cancelled: the one running the scope's
-// body if the scope's job is, and each task whose own job is. A coroutine woken without cause goes
-// back to waiting.
+// body if the scope's job is, and each task whose own job is. Queued tasks whose job is cancelled
+// are skipped. A coroutine woken without cause goes back to waiting.
 fn wake_cancelled() {
     let at = task_pools.open_scopes
     loop {
@@ -1043,6 +1328,7 @@ fn wake_cancelled() {
                 None => {}
             }
         }
+        skip_cancelled_queued(s)
         let i = s.tasks
         loop {
             if i == NO_TASK {
@@ -1122,7 +1408,7 @@ fn arena_slot(arena: &ArenaAllocator, size: usize, align: usize) &u8 {
     return p
 }
 
-fn acquire_scope(parent: &Job) &ScopeRecord {
+fn acquire_scope(parent: &Job, max_concurrency: usize?) &ScopeRecord {
     const s = task_pools.free_scope match {
         Some(f) => {
             task_pools.free_scope = f.next_free
@@ -1136,6 +1422,10 @@ fn acquire_scope(parent: &Job) &ScopeRecord {
                 joiner = null,
                 panicked = false,
                 tasks = NO_TASK,
+                max_concurrency = null,
+                starters = null,
+                queue_head = NO_TASK,
+                queue_tail = NO_TASK,
                 opener = null,
                 next_open = null,
                 next_free = null,
@@ -1148,6 +1438,10 @@ fn acquire_scope(parent: &Job) &ScopeRecord {
     s.joiner = null
     s.panicked = false
     s.tasks = NO_TASK
+    s.max_concurrency = max_concurrency
+    s.starters = null
+    s.queue_head = NO_TASK
+    s.queue_tail = NO_TASK
     s.opener = current_coroutine()
     s.next_open = task_pools.open_scopes
     task_pools.open_scopes = Some(s)
@@ -1205,14 +1499,14 @@ test "spawned tasks hand their results back through await" {
     const sum = concurrent {
         const a = scope.spawn { __task_test_add(1, 2) }
         const b = scope.spawn { __task_test_add(3, 4) }
-        a.await() + b.await()
+        a.await().unwrap() + b.await().unwrap()
     }
     assert_eq(sum, 10, "sum")
 }
 
 test "a cancelled scope's task stops at its next check" {
     let rounds = 0
-    const seen = concurrent {
+    const got = concurrent {
         const spinner = scope.spawn { __task_test_spin(&rounds) }
         for _i in 0usize..3usize {
             let _y = yield_now()
@@ -1220,7 +1514,8 @@ test "a cancelled scope's task stops at its next check" {
         scope.cancel()
         spinner.await()
     }
-    assert_true(seen >= 1, "the spinner ran before the cancel")
+    assert_true(got.is_err(), "a task that finished cancelled reports Cancelled")
+    assert_true(rounds >= 1, "the spinner ran before the cancel")
     assert_true(!context.job.is_cancelled(), "the caller's scope is untouched")
 }
 
@@ -1260,7 +1555,7 @@ fn __task_test_spawn_waves(waves: usize) i32 {
         let sum = 0
         for _w in 0..waves {
             const t = scope.spawn { __task_test_add(1, 1) }
-            sum = sum + t.await()
+            sum = sum + t.await().unwrap()
         }
         sum
     }
@@ -1281,6 +1576,7 @@ test "a scope that keeps awaiting spawned tasks reuses their records" {
     assert_true(task_pools.len - before <= 1, "an awaited task gives its record back")
 }
 
+#allow(W2004)
 fn __task_test_temp(seen: &&u8, outer: &Allocator, same: &bool) {
     same.* = (context.temp_allocator as usize) == (outer as usize)
     const block = context.temp_allocator.alloc(8, 8).unwrap()
@@ -1331,7 +1627,7 @@ test "select over tasks wins on the first to finish" {
             on(&slow) { 10 }
             on(&fast) { 20 }
         }
-        which + slow.await() + fast.await()
+        which + slow.await().unwrap() + fast.await().unwrap()
     }
     assert_eq(got, 23, "fast won; both still awaitable")
 }
@@ -1344,7 +1640,7 @@ test "cancelling a task leaves its siblings running" {
         let _y = yield_now()
         spinner.cancel()
         let _seen = spinner.await()
-        other.await()
+        other.await().unwrap()
     }
     assert_eq(got, 7, "the sibling finished")
 }
@@ -1355,14 +1651,14 @@ test "race returns the first result and cancels the rest" {
         let tasks = list(2)
         tasks.push(scope.spawn { __task_test_spin(&rounds) })
         tasks.push(scope.spawn { __task_test_after(2, 42) })
-        race(tasks)
+        race(tasks).unwrap()
     }
     assert_eq(got, 42, "the finite task won; the spinner stopped")
 }
 
 test "race over two functions" {
     const got = concurrent {
-        race({ __task_test_after(4, 1) }, { __task_test_after(1, 2) })
+        race({ __task_test_after(4, 1) }, { __task_test_after(1, 2) }).unwrap()
     }
     assert_eq(got, 2, "the faster one")
 }
@@ -1373,7 +1669,7 @@ test "any skips failures and returns the first success" {
         tasks.push(scope.spawn { __task_test_fail_after(1, 1) })
         tasks.push(scope.spawn { __task_test_ok_after(3, 5) })
         tasks.push(scope.spawn { __task_test_ok_after(6, 9) })
-        any(tasks)
+        any(tasks).unwrap()
     }
     assert_true(got.is_ok() and got.unwrap() == 5, "the first Ok")
 }
@@ -1383,7 +1679,7 @@ test "any returns the last error when every task fails" {
         let tasks = list(2)
         tasks.push(scope.spawn { __task_test_fail_after(1, 1) })
         tasks.push(scope.spawn { __task_test_fail_after(3, 2) })
-        any(tasks)
+        any(tasks).unwrap()
     }
     assert_true(got.is_err() and got.unwrap_err() == 2, "the last to fail")
 }
@@ -1396,4 +1692,181 @@ test "with_timeout returns null once the body outlasts it" {
 test "with_timeout returns the body's value when the body finishes first" {
     const r: i32? = with_timeout(seconds(10)) { 42 }
     assert_eq(r.unwrap(), 42, "the body won")
+}
+
+fn __task_test_bounded(running: &i32, peak: &i32) {
+    running.* = running.* + 1
+    if running.* > peak.* {
+        peak.* = running.*
+    }
+    for _i in 0usize..3usize {
+        let _y = yield_now()
+    }
+    running.* = running.* -1
+}
+
+fn __task_test_hold(open: &bool) {
+    while open.* {
+        let _y = yield_now()
+    }
+}
+
+fn __task_test_launch_note(s: &Scope, open: &bool, noted: &bool) {
+    s.launch { __task_test_note(open, noted) }
+}
+
+fn __task_test_note(open: &bool, noted: &bool) {
+    noted.* = open.*
+}
+
+type TaskTestToken = struct {
+    released: &i32
+    __unique: NoCopy
+}
+
+pub fn deinit(self: move TaskTestToken) {
+    self.released.* = self.released.* + 1
+    leak(self)
+}
+
+fn __task_test_token(released: &i32) TaskTestToken {
+    return .{ released = released, __unique = no_copy() }
+}
+
+test "a scope never runs more tasks than max_concurrency" {
+    let running = 0
+    let peak = 0
+    concurrent(max_concurrency = 3) {
+        for _i in 0usize..10usize {
+            scope.launch { __task_test_bounded(&running, &peak) }
+        }
+    }
+    assert_eq(running, 0, "every task finished")
+    assert_eq(peak, 3, "three ran at once, never more")
+}
+
+test "a starter parks while the scope is full and resumes once a task finishes" {
+    let trace: List(i32) = list(3)
+    defer trace.deinit()
+    concurrent(max_concurrency = 1) {
+        scope.launch {
+            let _y = yield_now()
+            trace.push(1)
+        }
+        scope.launch { trace.push(3) }
+        trace.push(2)
+    }
+    assert_eq(trace.len, 3usize, "every step ran")
+    assert_eq(trace[0], 1, "the first task finished before the second started")
+    assert_eq(trace[1], 2, "the starter resumed")
+    assert_eq(trace[2], 3, "then the second task ran")
+}
+
+test "a cancelled starter stops parking, and its task waits in line" {
+    let open = true
+    let noted = false
+    concurrent(max_concurrency = 2) {
+        scope.launch { __task_test_hold(&open) }
+        const t = scope.spawn { __task_test_launch_note(scope, &open, &noted) }
+        let _a = yield_now()
+        t.cancel()
+        let _t = t.await()
+        let _b = yield_now()
+        open = false
+    }
+    assert_true(noted, "the task ran once its starter finished, before the holder did")
+}
+
+test "lazy tasks started together run at most max_concurrency at a time" {
+    let running = 0
+    let peak = 0
+    const sum: i32 = concurrent(Start.Lazy, max_concurrency = 10) {
+        let tasks: List(Task(i32)) = list(100)
+        for _i in 0usize..100usize {
+            tasks.push(scope.spawn {
+                __task_test_bounded(&running, &peak)
+                1
+            })
+        }
+        for &t in tasks {
+            t.start()
+        }
+        let total = 0
+        for t in tasks.drain() {
+            total = total + t.await().unwrap()
+        }
+        free_tasks(tasks)
+        total
+    }
+    assert_eq(sum, 100, "every task ran")
+    assert_eq(peak, 10, "ten ran at once, never more")
+}
+
+test "a value moved into each task from a loop is released by that task" {
+    let released = 0
+    concurrent {
+        for _i in 0usize..5usize {
+            const token = __task_test_token(&released)
+            scope.launch(token) { t => release(t) }
+        }
+    }
+    assert_eq(released, 5, "each launched task released its token")
+    const got: i32 = concurrent {
+        const t = scope.spawn(__task_test_token(&released)) { t =>
+            release(t)
+            7
+        }
+        t.await().unwrap()
+    }
+    assert_eq(got, 7, "the spawned task's result")
+    assert_eq(released, 6, "the spawned task released its token")
+}
+
+test "a task started once its scope is cancelled never runs" {
+    let ran = false
+    let released = 0
+    const got = concurrent {
+        scope.cancel()
+        scope.launch(__task_test_token(&released)) { t => leak(t) }
+        const t = scope.spawn { __task_test_mark(&ran) }
+        t.await()
+    }
+    assert_true(got.is_err(), "the spawned task awaits as Cancelled")
+    assert_true(!ran, "the spawned body never ran")
+    assert_eq(released, 1, "the launched body never ran, and its value was released")
+}
+
+test "a lazy task cancelled before it starts is skipped" {
+    let ran = false
+    const got = concurrent(Start.Lazy) {
+        const t = scope.spawn { __task_test_mark(&ran) }
+        t.cancel()
+        t.await()
+    }
+    assert_true(got.is_err(), "it awaits as Cancelled")
+    assert_true(!ran, "its body never ran")
+}
+
+test "cancelling a scope skips its queued tasks" {
+    let open = true
+    let ran = false
+    let skipped = false
+    concurrent {
+        const inner = scope.spawn { __task_test_queue_then_cancel(&open, &ran) }
+        let _y = yield_now()
+        open = false
+        skipped = inner.await().unwrap()
+    }
+    assert_true(skipped, "the queued task awaited as Cancelled")
+    assert_true(!ran, "and never ran")
+}
+
+fn __task_test_queue_then_cancel(open: &bool, ran: &bool) bool {
+    return concurrent(Start.Lazy, max_concurrency = 1) {
+        scope.launch { __task_test_hold(open) }
+        const queued = scope.spawn { __task_test_mark(ran) }
+        queued.start()
+        scope.cancel()
+        queued.await().is_err()
+    }
 }

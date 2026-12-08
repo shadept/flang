@@ -54,7 +54,7 @@ pub fn main() i32 {
         const second: i32 = code(next_event(&data, &out, &worker))
         data.close()
         const third: i32 = code(next_event(&data, &out, &worker))
-        first + second + third + worker.await()
+        first + second + third + worker.await().unwrap()
     }
     data.deinit()
     out.deinit()

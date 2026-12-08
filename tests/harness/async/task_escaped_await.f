@@ -4,6 +4,7 @@
 
 // Awaiting a task after its scope has ended panics.
 
+import std.result
 import std.task
 
 fn one() i32 {
@@ -12,5 +13,5 @@ fn one() i32 {
 
 pub fn main() i32 {
     const t: Task(i32) = concurrent(Start.Lazy) { scope.spawn { one() } }
-    return t.await()
+    return t.await().unwrap()
 }

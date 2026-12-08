@@ -30,17 +30,18 @@ fn send_forty(ch: &Channel(i32)) i32 {
 pub fn main() i32 {
     let empty: Channel(i32) = channel()
     let full: Channel(i32) = channel(1)
-    const r: i32 = concurrent {
+    let received: i32 = 0
+    let sent: i32 = 0
+    concurrent {
         let _seed = full.send(1).await()
-        const rx: Task(i32) = scope.spawn { receive(&empty) }
-        const tx: Task(i32) = scope.spawn { send_forty(&full) }
+        scope.launch { received = receive(&empty) }
+        scope.launch { sent = send_forty(&full) }
         let _y = yield_now()
         scope.cancel()
-        rx.await() * 100 + tx.await()
     }
     empty.deinit()
     full.deinit()
-    if r != 340 {
+    if received * 100 + sent != 340 {
         return 1
     }
     return 0

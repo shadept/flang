@@ -30,7 +30,7 @@ pub fn main() i32 {
     const total: i32 = concurrent {
         const p: Task(i32) = scope.spawn { produce(&ch) }
         const c: Task(i32) = scope.spawn { consume(&ch) }
-        p.await() + c.await()
+        p.await().unwrap() + c.await().unwrap()
     }
     ch.deinit()
     if total != 12345 {
