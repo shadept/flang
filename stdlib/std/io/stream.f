@@ -11,21 +11,33 @@
 //     const n = pipe.read(buf).await()?
 //     out.write_all(reply).await()?
 //
-// The `try_` forms on the stream itself never wait. Every `.await()` blocks the thread until the
-// operation completes, inside a concurrent scope or not.
+// The `try_` forms on the stream itself never wait. Inside a concurrent scope, `.await()` parks the
+// task on the reactor while the stream is not ready, and returns `Err(Cancelled)` once the scope is
+// cancelled; outside every scope it blocks the thread. `read` and `write` are `select` arms:
+//
+//     select {
+//         on(conn.read(buf)) { it }
+//         on(sleep(seconds(5))) { Err(IoError.Cancelled) }
+//     }
+//
+// The composites (`read_all`, `write_all`, ...) are not: one that lost would discard what it moved.
 //
 // Bytes a read allocates come back as `Memory`, exactly as long as the data, for the caller to give
 // back to the allocator it passed in. Text is `Text(S)`: a read stream plus an `Encoding`, whose
 // reads check the encoding and return `String` views or `OwnedString`s.
 
 import std.allocator
+import std.collections.list
 import std.encoding.utf8
 import std.io.internal.stream
 import std.io.types
 import std.option
 import std.result
+import std.runtime.reactor
 import std.string
+import std.task
 import std.test
+import std.time.duration
 
 // =============================================================================
 // Contracts
@@ -198,22 +210,189 @@ pub fn await(self: move CopyOp($R, $W)) Result(usize, IoError) {
     }
 }
 
+// Registers a select arm that reads into the operation's buffer. Its handler takes what `.await()`
+// on the operation would return. The arm wins once a read completes; a stream that reports ready
+// but still has nothing is waited on again.
+pub fn op_call(self: &Selector($R), op: move ReadOp($S), handler: move $F)
+where S: ReadStream, F: #scoped fn(move Result(usize, IoError)) R {
+    if self.__won() {
+        release(handler)
+        return
+    }
+    const ready: Result(usize, IoError)? = if context.job.is_cancelled() {
+        Some(Err(IoError.Cancelled))
+    } else {
+        op.__stream.try_read(op.__buf) match {
+            Ok(got) => got match {
+                Some(n) => Some(Ok(n))
+                None => null
+            }
+            Err(e) => Some(Err(e))
+        }
+    }
+    ready match {
+        Some(r) => {
+            self.__decide(handler(r))
+            return
+        }
+        None => {}
+    }
+    const ops = ArmOps {
+        done = { p: &u8 => (p as &ReadArm(S, F, R)).attempt() },
+        cancels = true,
+        withdraw = { p: &u8 => (p as &ReadArm(S, F, R)).wait.__disarm() },
+        finish = { p: &u8, cancelled: bool => (p as &ReadArm(S, F, R)).finish(cancelled) },
+    }
+    const arm = self.__wait(size_of(ReadArm(S, F, R)), align_of(ReadArm(S, F, R)), ops)
+    const a = arm.__record as &ReadArm(S, F, R)
+    arm.__fill(ReadArm(S, F, R) {
+        stream = op.__stream,
+        buf = op.__buf,
+        wait = fd_wait(op.__stream.fd(), Interest.Read),
+        result = null,
+        handler = move handler,
+        out = self.__result,
+    })
+    a.wait.__arm()
+}
+
+// Registers a select arm that writes from the front of the operation's data. Its handler takes what
+// `.await()` on the operation would return. The arm wins once a write completes.
+pub fn op_call(self: &Selector($R), op: move WriteOp($S), handler: move $F)
+where S: WriteStream, F: #scoped fn(move Result(usize, IoError)) R {
+    if self.__won() {
+        release(handler)
+        return
+    }
+    const ready: Result(usize, IoError)? = if context.job.is_cancelled() {
+        Some(Err(IoError.Cancelled))
+    } else {
+        op.__stream.try_write(op.__data) match {
+            Ok(got) => got match {
+                Some(n) => Some(Ok(n))
+                None => null
+            }
+            Err(e) => Some(Err(e))
+        }
+    }
+    ready match {
+        Some(r) => {
+            self.__decide(handler(r))
+            return
+        }
+        None => {}
+    }
+    const ops = ArmOps {
+        done = { p: &u8 => (p as &WriteArm(S, F, R)).attempt() },
+        cancels = true,
+        withdraw = { p: &u8 => (p as &WriteArm(S, F, R)).wait.__disarm() },
+        finish = { p: &u8, cancelled: bool => (p as &WriteArm(S, F, R)).finish(cancelled) },
+    }
+    const arm = self.__wait(size_of(WriteArm(S, F, R)), align_of(WriteArm(S, F, R)), ops)
+    const a = arm.__record as &WriteArm(S, F, R)
+    arm.__fill(WriteArm(S, F, R) {
+        stream = op.__stream,
+        data = op.__data,
+        wait = fd_wait(op.__stream.fd(), Interest.Write),
+        result = null,
+        handler = move handler,
+        out = self.__result,
+    })
+    a.wait.__arm()
+}
+
+// ReadArm is a select's arm waiting to read.
+type ReadArm(S, F, R) = struct {
+    stream: &S
+    buf: u8[]
+    wait: FdWait
+    // What the completed read returned.
+    result: Result(usize, IoError)?
+    handler: F
+    out: &Option(R)
+}
+
+// WriteArm is a select's arm waiting to write.
+type WriteArm(S, F, R) = struct {
+    stream: &S
+    data: u8[]
+    wait: FdWait
+    // What the completed write returned.
+    result: Result(usize, IoError)?
+    handler: F
+    out: &Option(R)
+}
+
+// Once the descriptor has reported ready, reads, and returns whether the read completed. One that
+// would still wait arms the wait again.
+fn attempt(self: &ReadArm($S, $F, $R)) bool where S: ReadStream {
+    if !self.wait.__fired() {
+        return false
+    }
+    self.stream.try_read(self.buf) match {
+        Ok(got) => got match {
+            Some(n) => self.result = Some(Ok(n))
+            None => {
+                self.wait.__arm()
+                return false
+            }
+        }
+        Err(e) => self.result = Some(Err(e))
+    }
+    return true
+}
+
+fn attempt(self: &WriteArm($S, $F, $R)) bool where S: WriteStream {
+    if !self.wait.__fired() {
+        return false
+    }
+    self.stream.try_write(self.data) match {
+        Ok(got) => got match {
+            Some(n) => self.result = Some(Ok(n))
+            None => {
+                self.wait.__arm()
+                return false
+            }
+        }
+        Err(e) => self.result = Some(Err(e))
+    }
+    return true
+}
+
+fn finish(self: &ReadArm($S, $F, $R), cancelled: bool) where F: fn(move Result(usize, IoError)) R {
+    self.wait.__disarm()
+    const outcome = if cancelled { Err(IoError.Cancelled) } else { self.result.unwrap() }
+    leak(replace(self.out, Some(self.handler(outcome))))
+}
+
+fn finish(self: &WriteArm($S, $F, $R), cancelled: bool) where F: fn(move Result(usize, IoError)) R {
+    self.wait.__disarm()
+    const outcome = if cancelled { Err(IoError.Cancelled) } else { self.result.unwrap() }
+    leak(replace(self.out, Some(self.handler(outcome))))
+}
+
 fn read_once(s: &$S, buf: u8[]) Result(usize, IoError) where S: ReadStream {
+    context.job.check_cancelled().map_err(cancelled_io)?
     loop {
         s.try_read(buf)? match {
             Some(n) => return Ok(n)
-            None => os_wait_readable(s.fd())?
+            None => readable(s.fd()).await().map_err(cancelled_io)?
         }
     }
 }
 
 fn write_once(s: &$S, data: u8[]) Result(usize, IoError) where S: WriteStream {
+    context.job.check_cancelled().map_err(cancelled_io)?
     loop {
         s.try_write(data)? match {
             Some(n) => return Ok(n)
-            None => os_wait_writable(s.fd())?
+            None => writable(s.fd()).await().map_err(cancelled_io)?
         }
     }
+}
+
+fn cancelled_io(c: Cancelled) IoError {
+    return IoError.Cancelled
 }
 
 fn write_all_now(s: &$S, data: u8[]) Result((), IoError) where S: WriteStream {
@@ -853,4 +1032,77 @@ test "text write checks the encoding, and into_inner returns the stream" {
     const bytes: u8[] = got.as_slice()
     assert_true(bytes == bytes_of("plain"), "only the valid write went out")
     a.dealloc(got)
+}
+
+fn __stream_test_read_marked(r: &PipeEnd, trace: &List(i32)) {
+    let buf = [0u8; 8]
+    trace.push(1)
+    const n = r.read(buf).await().unwrap()
+    trace.push(if n == 1 { 3 } else { -1 })
+}
+
+fn __stream_test_write_marked(w: &PipeEnd, trace: &List(i32)) {
+    trace.push(2)
+    w.write_all(bytes_of("x")).await().unwrap()
+}
+
+test "a read inside a scope parks while another task runs" {
+    let p = pipe_pair()
+    let r = move p.r
+    let w = move p.w
+    defer r.close()
+    defer w.close()
+    let trace: List(i32) = list(3)
+    defer trace.deinit()
+    concurrent {
+        scope.launch { __stream_test_read_marked(&r, &trace) }
+        scope.launch { __stream_test_write_marked(&w, &trace) }
+    }
+    assert_eq(trace.len, 3usize, "both tasks ran to the end")
+    assert_eq(trace[0], 1, "the reader started first")
+    assert_eq(trace[1], 2, "the writer ran while the reader waited")
+    assert_eq(trace[2], 3, "the reader woke with the byte")
+}
+
+test "cancelling a parked read returns Cancelled" {
+    let p = pipe_pair()
+    let r = move p.r
+    let w = move p.w
+    defer r.close()
+    defer w.close()
+    const got = concurrent {
+        const t = scope.spawn {
+            let buf = [0u8; 8]
+            r.read(buf).await()
+        }
+        let _y = yield_now()
+        t.cancel()
+        t.await()
+    }
+    assert_true(got.unwrap_err() match { Cancelled => true, _ => false }, "the read stopped")
+}
+
+test "a read arm loses to a sleep while the pipe is empty, then wins once it is not" {
+    let p = pipe_pair()
+    let r = move p.r
+    let w = move p.w
+    defer r.close()
+    defer w.close()
+    let buf = [0u8; 8]
+    const got: usize = concurrent {
+        const empty: usize = select {
+            on(r.read(buf)) { it.unwrap() }
+            on(sleep(milliseconds(5))) { 100 }
+        }
+        scope.launch {
+            let _s = sleep(milliseconds(5)).await()
+            w.write_all(bytes_of("abc")).await().unwrap()
+        }
+        const full: usize = select {
+            on(r.read(buf)) { it.unwrap() }
+            on(sleep(seconds(10))) { 100 }
+        }
+        empty * 10 + full
+    }
+    assert_eq(got, 1003usize, "the sleep, then the three bytes")
 }

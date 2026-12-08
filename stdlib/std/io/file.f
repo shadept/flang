@@ -169,6 +169,11 @@ pub fn close(self: move FileStream) Result((), IoError) {
 // FLang: it is whatever the descriptor refers to at each call, including after a redirection swaps
 // it. A `ReadStream` and a `WriteStream`, and also a `Reader` and a `Writer`, the interfaces
 // formatting and codecs work over.
+//
+// The descriptors are inherited, usually in blocking mode, and making them non-blocking would
+// change them for every process sharing them. So `try_read` and `try_write` ask the OS whether the
+// descriptor is ready first, and report `Ok(null)` when it is not. A write larger than the room a
+// pipe has may still block until the reader drains it.
 pub type StdStream = struct {
     __fd: i32
 }
@@ -178,10 +183,16 @@ pub const stdout = StdStream { __fd = 1 }
 pub const stderr = StdStream { __fd = 2 }
 
 pub fn try_read(self: &StdStream, buf: u8[]) Result(usize?, IoError) {
+    if !os_readable_now(self.__fd) {
+        return Ok(null)
+    }
     return os_try_read(self.__fd, buf)
 }
 
 pub fn try_write(self: &StdStream, data: u8[]) Result(usize?, IoError) {
+    if !os_writable_now(self.__fd) {
+        return Ok(null)
+    }
     return os_try_write(self.__fd, data)
 }
 

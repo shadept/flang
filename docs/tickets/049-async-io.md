@@ -135,9 +135,10 @@ simpler and enough for one worker. The earliest deadline is the timeout passed t
 default delivery from the first wait on it, so one that arrives between two waits is kept for the
 next.
 
-**C surface.** The companion `reactor.c` wraps only the syscalls: create, add one-shot interest,
-delete, wait with a timeout into an event array, and set `O_NONBLOCK | O_CLOEXEC`. The waiter
-table, the timer heap and the scheduler hook are FLang.
+**C surface.** The companion `reactor.c` wraps only the syscalls: create, arm one-shot interest,
+and wait with a timeout into an event array. Nothing is deleted: a cancelled wait empties its slot
+in the waiter table, and a report the OS still delivers for it finds the slot empty and is dropped.
+The waiter table, the timer heap and the scheduler hook are FLang.
 
 ## 3. Time
 

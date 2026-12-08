@@ -7,15 +7,16 @@
 // and blocks the calling thread; called inside a task, it opens a nested scope and blocks only that
 // task.
 //
-// `select` waits for the first of several operations: tasks finishing and channel operations.
-// `race` returns the result of the first of several tasks to finish, and `any` the first success;
-// both cancel the rest.
+// `select` waits for the first of several operations: tasks finishing, channel operations, and the
+// reactor's operations (std.runtime.reactor), which this module exports: `sleep`, `readable` and
+// `writable`. `with_timeout` runs a body in a scope that a timer cancels. `race` returns the result
+// of the first of several tasks to finish, and `any` the first success; both cancel the rest.
 //
 // Cancellation is cooperative. `cancel` cancels a scope's tasks and every scope nested in them,
 // never the scope's parent; on a task, it cancels that task alone. A task observes cancellation
 // only by asking its job, through `context.job.is_cancelled()` or `context.job.check_cancelled()`,
-// or by suspending, as `yield_now` and channel operations do. Nothing interrupts a task, so it
-// returns normally and its deferred calls run.
+// or by suspending, as `yield_now`, channel operations and IO operations do. Nothing interrupts a
+// task, so it returns normally and its deferred calls run.
 //
 // Each task runs with `context.temp_allocator` bound to an arena of its own, emptied when the task
 // is freed: a launched task when it finishes, a spawned one when it is awaited, or when its scope
@@ -37,7 +38,9 @@ import std.collections.list
 import std.option
 import std.result
 import std.runtime.coro
+pub import std.runtime.reactor
 import std.test
+import std.time.duration
 
 // A Job is a scope's cancellation state. A job counts as cancelled when it, or any job above it, is
 // cancelled.
@@ -226,7 +229,7 @@ pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&S
         leak(replace(&r.result, Some(run_scope(r.start, replace(&r.body, null).unwrap()))))
     }
     const c = spawn(entry, &root as &u8)
-    run_coroutines()
+    __run_until_idle()
     if !c.is_done() {
         panic("concurrent: the scope waits on something nothing will ever finish")
     }
@@ -237,6 +240,33 @@ pub fn concurrent(start: Start, #it(scope) body: move $F) R where F: owned fn(&S
         panic("concurrent: a task panicked")
     }
     return root.result.unwrap()
+}
+
+// Runs `body` in a new scope and returns its value, or null if `d` elapses first. When `d` elapses
+// the scope is cancelled: from then on `body`'s operations return their cancellation errors, and
+// whatever `body` returns is released.
+pub fn with_timeout(d: Duration, body: move $F) T? where F: owned fn() $T {
+    return concurrent {
+        const timer = scope.spawn { cancel_after(d, scope) }
+        const r = body()
+        timer.cancel()
+        let out: T? = null
+        if timer.await() {
+            release(r)
+        } else {
+            out = Some(move r)
+        }
+        out
+    }
+}
+
+// Cancels the scope once `d` has elapsed, and returns whether it did.
+fn cancel_after(d: Duration, scope: &Scope) bool {
+    if sleep(d).await().is_err() {
+        return false
+    }
+    scope.cancel()
+    return true
 }
 
 // Starts `body` as a task of the scope, in the scope's default start mode, and returns a handle to
@@ -1356,4 +1386,14 @@ test "any returns the last error when every task fails" {
         any(tasks)
     }
     assert_true(got.is_err() and got.unwrap_err() == 2, "the last to fail")
+}
+
+test "with_timeout returns null once the body outlasts it" {
+    const r = with_timeout(milliseconds(10)) { sleep(seconds(10)).await().is_ok() }
+    assert_true(r.is_none(), "the timer won")
+}
+
+test "with_timeout returns the body's value when the body finishes first" {
+    const r: i32? = with_timeout(seconds(10)) { 42 }
+    assert_eq(r.unwrap(), 42, "the body won")
 }

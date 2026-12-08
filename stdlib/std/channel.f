@@ -21,6 +21,7 @@ import std.runtime.coro
 import std.string
 import std.task
 import std.test
+import std.time.duration
 
 // A Channel carries values of type `T` between tasks. Tasks share it by reference; its owner
 // releases it with `deinit` once no task uses it.
@@ -841,4 +842,16 @@ test "a handler that runs after a wait reads the body's locals" {
     }
     ch.deinit()
     assert_eq(got, 1235, "local + the received value")
+}
+
+test "a sleep arm wins a select nothing else completes" {
+    const got: i32 = concurrent {
+        let ch: Channel(i32) = channel()
+        defer ch.deinit()
+        select {
+            on(ch.recv()) { 1 }
+            on(sleep(milliseconds(10))) { 2 }
+        }
+    }
+    assert_eq(got, 2, "the deadline won")
 }

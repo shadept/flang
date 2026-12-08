@@ -21,10 +21,12 @@
  * Return conventions:
  *   __flang_io_read, __flang_io_write : 0 = OK (count in *out_n),
  *                                       -1 = would block, else errno
- *   __flang_io_wait, __flang_io_pipe  : 0 = OK, else errno
+ *   __flang_io_pipe                   : 0 = OK, else errno
+ *   __flang_io_poll                   : 1 = ready or the poll failed,
+ *                                       0 = timed out (timeout_ms, -1 = none)
  *
  * On Windows descriptors are blocking: reads and writes never report
- * "would block", and a wait returns at once.
+ * "would block", and a poll reports ready at once.
  */
 
 #include <stddef.h>
@@ -96,10 +98,11 @@ int32_t __flang_io_write(int32_t fd, const uint8_t* buf, size_t len, size_t* out
     return 0;
 }
 
-int32_t __flang_io_wait(int32_t fd, int32_t writable) {
+int32_t __flang_io_poll(int32_t fd, int32_t writable, int32_t timeout_ms) {
     (void)fd;
     (void)writable;
-    return 0;
+    (void)timeout_ms;
+    return 1;
 }
 
 int32_t __flang_io_pipe(int32_t* out_read, int32_t* out_write) {
@@ -151,17 +154,19 @@ int32_t __flang_io_write(int32_t fd, const uint8_t* buf, size_t len, size_t* out
 }
 
 /* Readiness includes hang-up and error: the next read or write then
- * reports the end or the error itself. */
-int32_t __flang_io_wait(int32_t fd, int32_t writable) {
+ * reports the end or the error itself. A failed poll counts as ready for
+ * the same reason. */
+int32_t __flang_io_poll(int32_t fd, int32_t writable, int32_t timeout_ms) {
     struct pollfd p;
     p.fd = fd;
     p.events = writable ? POLLOUT : POLLIN;
     p.revents = 0;
     for (;;) {
-        int n = poll(&p, 1, -1);
-        if (n >= 0) return 0;
+        int n = poll(&p, 1, timeout_ms);
+        if (n > 0) return 1;
+        if (n == 0) return 0;
         if (errno == EINTR) continue;
-        return errno ? errno : EIO;
+        return 1;
     }
 }
 
