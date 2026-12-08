@@ -97,5 +97,6 @@ it was replaced before it shipped.
 | [048](048-closure-kinds-by-lifetime.md) | Closure kinds by lifetime | language | SH-98 |
 | [049](049-async-io.md) | Async IO on the coroutine runtime | stdlib | P-SH-11 |
 | [050](050-pointers-never-own.md) | Pointers never own | language | SH-136 |
+| [051](051-anonymous-enums.md) | Anonymous enums: `A \| B` composes error types | language | SH-149 |
 | [098](098-context-across-libraries.md) | Context across separately compiled libraries | compiler | SH-18 |
 | [099](099-stack-only-types-and-bindings.md) | `#stack` types and stack-only bindings | language | SH-69 |
