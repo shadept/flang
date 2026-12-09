@@ -83,6 +83,8 @@ A parameter list on the keyword (`type Pair = struct(T) { ... }`, RFC-008's spel
 
 Inference is multi-phase: constraints flow bidirectionally from return positions, parameter annotations, and assignment targets. Untyped integer and float literals are placeholders that must unify with a concrete type before compilation completes.
 
+**Only a function's signature generalizes.** A local binding's type, a lambda's included, is never quantified: a type variable it leaves open is solved within the body, and every use sees that one solution. After `let id = { x => x }`, `id(1i32)` fixes `id` to `fn(i32) i32`, so `id("s")` is a type mismatch (E2002); `let l = list(0)` is one `List(T)` whose `T` the first `push` fixes. Generalizing a local would let one mutable container be used at two element types.
+
 A type parameter in scope **shadows** any nominal of the same name: inside `fn wrap(e: $E) Result(T, E)`, `E` is the parameter even if a type named `E` is visible.
 
 **Bounds.** A `where` clause after the parameters (and return type) bounds a function's type parameters by contracts (§2.3.2): `fn max(s: $T[]) T? where T: copyable`, `fn min_by(it: move $I, key: fn(I.Item) $K) I.Item? where I: Iterator, K: Ordered`. An entry may bound an associated type by its path: `where I: Iterator, I.Item: Hash`. Entries may come in any order. A bound is checked at each call that binds its parameter, reported there with the requirement that failed (E2134; for `copyable`, with the derivation chain), and the body is not instantiated for a call that fails it. A bound on something other than one of the function's own type parameters, or one that is not a contract, is E2135. `where` is contextual: it opens a clause only as `where Name :` or `where Name.Item :`.
