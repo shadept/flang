@@ -15258,9 +15258,9 @@ type OwnPass = struct {
     // Under a rigid check: bindings handed to a call that did not resolve, which may have consumed
     // them. Whether they are still live depends on what `T` turns out to be.
     uncertain: List(NodeId)
-    // Names a pattern bound into storage the function does not own (spec 7.5: an aggregate binding
-    // names the scrutinee's storage). None may be moved out; under a lent parameter they also only
-    // read, like `lent`.
+    // Names a pattern bound into storage the function does not own (spec 7.5: a binding names the
+    // scrutinee's storage). None may be moved out; under a lent parameter they also only read, like
+    // `lent`.
     borrowed: List(BorrowedRec)
     // The function value a `move` argument is being handed to, "" for a declared function.
     taker: String

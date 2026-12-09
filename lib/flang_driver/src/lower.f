@@ -5168,7 +5168,7 @@ fn struct_pattern_test(
             return unlowerable_why(ctx, "struct pattern field not found")
         }
         let f = m.unwrap()
-        let t = pattern_test(ctx, bb, env, sub.unwrap(), f.0, &f.1)
+        let t = pattern_test(ctx, bb, env, sub.unwrap(), member_operand(ctx, bb, f.0, &f.1), &f.1)
         if !have {
             acc = t
         } else {
@@ -5179,8 +5179,7 @@ fn struct_pattern_test(
     return acc
 }
 
-// The value and type of one field of a struct-typed scrutinee: an aggregate field yields its
-// address, a scalar its loaded value - the same shape `pattern_test` expects of a scrutinee.
+// The address and type of one field of a struct-typed scrutinee.
 fn struct_pattern_member(
     ctx: &LowerCtx,
     bb: &BlockBuilder,
@@ -5199,11 +5198,7 @@ fn struct_pattern_member(
     }
     let idx = di as usize
     let fty = field_ty(tyit(ctx), t.def, idx, t.args, &ctx.result.nominals)
-    let addr = bb.gep(scrut, Operand.IntConst(t.layout.offsets[idx] as i64))
-    if is_by_ref(ctx, &fty) {
-        return Some((addr, fty))
-    }
-    return Some((bb.load(ir_of(ctx, fty), addr), fty))
+    return Some((bb.gep(scrut, Operand.IntConst(t.layout.offsets[idx] as i64)), fty))
 }
 
 fn tuple_pattern_test(
@@ -5222,7 +5217,14 @@ fn tuple_pattern_test(
             return unlowerable_why(ctx, "tuple pattern over a non-tuple")
         }
         let e = m.unwrap()
-        let t = pattern_test(ctx, bb, env, &tp.elements[i], e.0, &e.1)
+        let t = pattern_test(
+            ctx,
+            bb,
+            env,
+            &tp.elements[i],
+            member_operand(ctx, bb, e.0, &e.1),
+            &e.1,
+        )
         if !have {
             acc = t
         } else {
@@ -5256,12 +5258,7 @@ fn tuple_pattern_member(
     for k in 0..espan.len { es.push(tyit(ctx).child_at(espan, k)) }
     let sl = tup_layout(ctx, &es)
     defer sl.deinit()
-    let addr = bb.gep(scrut, Operand.IntConst(sl.offsets[i] as i64))
-    let ety = es[i]
-    if is_by_ref(ctx, &ety) {
-        return Some((addr, ety))
-    }
-    return Some((bb.load(ir_of(ctx, ety), addr), ety))
+    return Some((bb.gep(scrut, Operand.IntConst(sl.offsets[i] as i64)), es[i]))
 }
 
 fn variable_test(
@@ -5543,8 +5540,8 @@ fn bind_struct_pattern(
         }
         let f = m.unwrap()
         sp.fields[i].binding match {
-            Some(p) => bind_pattern(ctx, bb, env, p, f.0, &f.1)
-            None => bind_matched(ctx, bb, env, sp.fields[i].span, sp.fields[i].name, f.0, &f.1)
+            Some(p) => bind_member(ctx, bb, env, p, f.0, &f.1)
+            None => bind_member_name(ctx, bb, env, sp.fields[i].span, sp.fields[i].name, f.0, &f.1)
         }
     }
 }
@@ -5566,14 +5563,14 @@ fn bind_tuple_pattern(
             return
         }
         let e = m.unwrap()
-        bind_pattern(ctx, bb, env, &tp.elements[i], e.0, &e.1)
+        bind_member(ctx, bb, env, &tp.elements[i], e.0, &e.1)
     }
 }
 
 // A pattern variable names the matched value. An aggregate's operand is an address into the
 // scrutinee and the name binds to it directly, so the arm sees the matched value itself: reading a
 // payload through `&binding` yields a pointer into the scrutinee, and writing through the binding
-// reaches it. A scalar gets a slot like any other local, so the arm body may assign to it.
+// reaches it. A scalar operand is a value with no storage behind it, so it gets a slot of its own.
 fn bind_matched(
     ctx: &LowerCtx,
     bb: &BlockBuilder,
@@ -5596,6 +5593,41 @@ fn bind_matched(
     let slot = alloc_slot(bb, ir)
     bb.store(ir, value, slot)
     env.bind_slot(name, slot, ir, ty.*)
+}
+
+// Binds `sub` to the payload, field or element stored at `addr`.
+fn bind_member(ctx: &LowerCtx, bb: &BlockBuilder, env: &Env, sub: &Pattern, addr: Operand, ty: &Ty) {
+    sub.* match {
+        Variable(v) => bind_member_name(ctx, bb, env, v.span, v.name, addr, ty)
+        _ => bind_pattern(ctx, bb, env, sub, member_operand(ctx, bb, addr, ty), ty)
+    }
+}
+
+// Over matched storage a scalar member names its place, as an aggregate does, so `&binding` points
+// into the scrutinee (spec 7.5). A temporary scrutinee's members are copied out.
+fn bind_member_name(
+    ctx: &LowerCtx,
+    bb: &BlockBuilder,
+    env: &Env,
+    span: SourceSpan,
+    name: String,
+    addr: Operand,
+    ty: &Ty,
+) {
+    if is_by_ref(ctx, ty) or ctx.match_on_temp {
+        bind_matched(ctx, bb, env, span, name, member_operand(ctx, bb, addr, ty), ty)
+        return
+    }
+    env.bind_slot(name, addr, ir_of(ctx, ty.*), ty.*)
+}
+
+// A member in the shape `pattern_test` and `bind_pattern` take a scrutinee: an aggregate by its
+// address, a scalar by its value.
+fn member_operand(ctx: &LowerCtx, bb: &BlockBuilder, addr: Operand, ty: &Ty) Operand {
+    if is_by_ref(ctx, ty) {
+        return addr
+    }
+    return bb.load(ir_of(ctx, ty.*), addr)
 }
 
 fn bind_variant_payload(
@@ -5647,9 +5679,7 @@ fn bind_variant_payload(
             continue
         }
         let pty = node_ty(ctx, pattern_span(sub))
-        let addr = bb.gep(scrut, Operand.IntConst(offs[j] as i64))
-        let value = if is_by_ref(ctx, &pty) { addr } else { bb.load(ir_of(ctx, pty), addr) }
-        bind_pattern(ctx, bb, env, sub, value, &pty)
+        bind_member(ctx, bb, env, sub, bb.gep(scrut, Operand.IntConst(offs[j] as i64)), &pty)
     }
 }
 

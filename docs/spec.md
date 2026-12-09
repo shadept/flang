@@ -1158,7 +1158,7 @@ Postfix syntax: `expr match { pattern [if guard] => result, ... }`. Postfix `mat
 
 Match is an expression — all arms unify to a common type. Enum references auto-deref during matching.
 
-**Binding mode**: a pattern variable bound to an *aggregate* (struct, enum payload, tuple element, array) names the scrutinee's own storage — `&binding` is a pointer into the scrutinee, and writing through the binding is visible to the matched value. This is what lets an accessor hand out a handle into a payload:
+**Binding mode**: a pattern variable bound to a part of the scrutinee (enum payload, struct field, tuple element) names that part's own storage, whatever its type: `&binding` is a pointer into the scrutinee, and writing through the binding is visible to the matched value. This is what lets an accessor hand out a handle into a payload:
 
 ```
 pub fn as_map(self: &Value) &OrderedDict(OwnedString, Value)? {
@@ -1166,9 +1166,9 @@ pub fn as_map(self: &Value) &OrderedDict(OwnedString, Value)? {
 }
 ```
 
-A binding bound to a *scalar* is a copy in its own slot, so an arm body may assign to it without touching the scrutinee.
+The same holds for a scalar payload, so a generic `&binding` is valid for every `T`: `Some(v) => &v` over `self.*` points into the `Option`. A scrutinee that is a temporary rather than storage (a call result, an arithmetic expression) has no storage to name, so its bindings are copies; so is a variable pattern matching a scalar scrutinee as a whole.
 
-**Ownership of bindings** follows the scrutinee, since an aggregate binding names its storage. Matching storage the function owns - a local, a `move` parameter - lets an arm move a binding out (`Some(v) => move v`), which empties that part of the scrutinee. Storage it does not own keeps its parts: under a reference or in an element, a binding may be read, shared and written, not moved out; under a parameter without `move` it may only be read, as the parameter itself (§3.2). Moving such a binding is E2131: taking the payload out of `o` needs `o: move Option(T)`. A temporary scrutinee belongs to the `match`, so its bindings own.
+**Ownership of bindings** follows the scrutinee, since a binding names its storage. Matching storage the function owns - a local, a `move` parameter - lets an arm move a binding out (`Some(v) => move v`), which empties that part of the scrutinee. Storage it does not own keeps its parts: under a reference or in an element, a binding may be read, shared and written, not moved out; under a parameter without `move` it may only be read, as the parameter itself (§3.2). Moving such a binding is E2131: taking the payload out of `o` needs `o: move Option(T)`. A temporary scrutinee belongs to the `match`, so its bindings own.
 
 ### 7.6 Directives
 
