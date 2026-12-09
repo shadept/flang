@@ -2214,17 +2214,17 @@ fn lower_function_body(
     ctx.frame = null
     if !r.terminated {
         if ctx.sret.is_some() {
-            // The trailing expression is the return value; copy it into the caller's buffer. No
-            // value means the body diverged in a way the checker accepted - return void either way,
-            // the signature has no return slot.
-            if r.value.is_some() {
-                cur.memcpy(
-                    ctx.sret.unwrap(),
-                    r.value.unwrap(),
-                    Operand.IntConst(ctx.ret_size as i64),
-                )
+            // The trailing expression is the return value; copy it into the caller's buffer. An
+            // aggregate value is an address, so no value or a constant one means the body diverged
+            // in a way the checker accepted (every arm of a trailing `if` or `match` returned).
+            r.value match {
+                Some(IntConst(_)) => cur.unreachable()
+                Some(v) => {
+                    cur.memcpy(ctx.sret.unwrap(), v, Operand.IntConst(ctx.ret_size as i64))
+                    cur.ret_void()
+                }
+                None => cur.ret_void()
             }
-            cur.ret_void()
         } else if return_ir.is_none() {
             // A void function DISCARDS its trailing expression's value - the expression is already
             // emitted, for its effects. Returning it instead put `return 0` in a `void` C function,

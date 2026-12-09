@@ -1,5 +1,5 @@
 //! TEST: scoped_copies_inner_binding
-//! EXIT: 74
+//! EXIT: 180
 
 type Pad = struct {
     base: i32
@@ -18,10 +18,10 @@ fn run(body: move $F) i32 where F: owned fn(&Pad) i32 {
     return r
 }
 
-// A scoped closure copies a binding of a block nested in the owned body and borrows the rest: 330 =
-// 100 + 110 + 120, read as an exit code modulo 256.
+// A scoped closure copies a binding of a block nested in the owned body and borrows the rest: 180 =
+// 50 + 60 + 70.
 pub fn main() i32 {
-    const k: i32 = 100i32
+    const k: i32 = 50i32
     return run { pad =>
         let total: i32 = 0i32
         for i in 0i32..3i32 {
