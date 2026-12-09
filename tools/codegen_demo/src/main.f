@@ -80,12 +80,13 @@ pub fn main() i32 {
     cmd.inherit_env()
     let s = cmd.spawn()
     if s.is_err() {
+        s.deinit()
         println("codegen_demo: failed to spawn produced executable")
         return 2
     }
     let child = s.unwrap()
     defer child.deinit()
-    const w = child.wait()
+    const w = child.await()
     if w.is_err() {
         println("codegen_demo: wait on produced executable failed")
         return 3

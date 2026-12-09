@@ -107,12 +107,13 @@ pub fn main() i32 {
     cmd.inherit_env()
     let s = cmd.spawn()
     if s.is_err() {
+        s.deinit()
         println("inliner_test: failed to spawn produced executable")
         return 3
     }
     let child = s.unwrap()
     defer child.deinit()
-    const w = child.wait()
+    const w = child.await()
     if w.is_err() {
         println("inliner_test: wait on produced executable failed")
         return 4

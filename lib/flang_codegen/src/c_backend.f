@@ -1842,7 +1842,7 @@ fn can_spawn(prog: String) bool {
     cmd.inherit_env()
     let child = cmd.spawn() ?? return false
     defer child.deinit()
-    const w = child.wait()
+    const w = child.await()
     if w.is_err() {
         return false
     }
@@ -2043,7 +2043,7 @@ fn run_vswhere(vswhere_path: String) OwnedString? {
     let s = child.stdout() ?? return null
     defer s.close()
     let raw = read_all(s.reader())
-    const w = child.wait()
+    const w = child.await()
     if w.is_err() {
         raw.deinit()
         return null
@@ -2467,7 +2467,7 @@ fn run_compiler(
         }
         None => {}
     }
-    const w = child.wait()
+    const w = child.await()
     if w.is_err() {
         return Err(BuildError.SpawnFailed)
     }

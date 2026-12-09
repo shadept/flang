@@ -25,16 +25,16 @@ pub fn main() i32 {
         const out_opt = child.stdout()
         if out_opt.is_none() { return 2 }
         let out = out_opt.unwrap()
-        const captured = out.read_to_end()
+        const captured = read_all(out.reader())
         defer captured.deinit()
         out.close()
 
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 3 }
         if wr.unwrap() != 0 { return 4 }
 
         // cmd.exe adds CRLF; just check the payload is in there.
-        if !captured.as_view().starts_with("hello-from-child") { return 5 }
+        if !captured.view().starts_with("hello-from-child") { return 5 }
     } else {
         let cmd = command("sh")
         defer cmd.deinit()
@@ -50,15 +50,15 @@ pub fn main() i32 {
         const out_opt = child.stdout()
         if out_opt.is_none() { return 2 }
         let out = out_opt.unwrap()
-        const captured = out.read_to_end()
+        const captured = read_all(out.reader())
         defer captured.deinit()
         out.close()
 
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 3 }
         if wr.unwrap() != 0 { return 4 }
 
-        if captured.as_view() != "hello-from-child" { return 5 }
+        if captured.view() != "hello-from-child" { return 5 }
     }
     return 0
 }

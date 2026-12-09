@@ -22,7 +22,7 @@ pub fn main() i32 {
         if sr.is_err() { return 1 }
         let child = sr.unwrap()
         defer child.deinit()
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 2 }
         if wr.unwrap() != 42 { return 3 }
     } else {
@@ -35,7 +35,7 @@ pub fn main() i32 {
         if sr.is_err() { return 1 }
         let child = sr.unwrap()
         defer child.deinit()
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 2 }
         if wr.unwrap() != 42 { return 3 }
     }

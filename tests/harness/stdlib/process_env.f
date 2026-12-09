@@ -26,15 +26,15 @@ pub fn main() i32 {
         defer child.deinit()
 
         let out = child.stdout().unwrap()
-        const captured = out.read_to_end()
+        const captured = read_all(out.reader())
         defer captured.deinit()
         out.close()
 
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 3 }
         if wr.unwrap() != 0 { return 4 }
 
-        if !captured.as_view().starts_with("ok-123") { return 5 }
+        if !captured.view().starts_with("ok-123") { return 5 }
     } else {
         let cmd = command("sh")
         defer cmd.deinit()
@@ -49,15 +49,15 @@ pub fn main() i32 {
         defer child.deinit()
 
         let out = child.stdout().unwrap()
-        const captured = out.read_to_end()
+        const captured = read_all(out.reader())
         defer captured.deinit()
         out.close()
 
-        const wr = child.wait()
+        const wr = child.await()
         if wr.is_err() { return 3 }
         if wr.unwrap() != 0 { return 4 }
 
-        if captured.as_view() != "ok-123" { return 5 }
+        if captured.view() != "ok-123" { return 5 }
     }
     return 0
 }

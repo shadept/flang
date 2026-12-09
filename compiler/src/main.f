@@ -991,7 +991,7 @@ fn run_test_binary(built: String) i32 {
         return 1
     }
     defer proc.deinit()
-    const code = proc.wait()
+    const code = proc.await()
     if code.is_err() {
         println("flang: the test runner did not exit cleanly")
         return 1
@@ -1333,7 +1333,7 @@ fn spawn_tool(tool: String, cli: &Cli) i32 {
     }
     defer child.deinit()
 
-    const wait_result = child.wait()
+    const wait_result = child.await()
     if wait_result.is_err() {
         const msg = $"flang: `{tool}` wait failed"
         defer msg.deinit()

@@ -56,6 +56,7 @@ if (string.IsNullOrEmpty(flang))
     ("tests/bindgen", []),
     ("compiler", []),
     ("stdlib/std", ["--stdlib-path", Path.Combine(root, "stdlib")]),
+    ("examples/fan", []),
 ];
 
 var results = new List<(string Name, bool Ok)>();
