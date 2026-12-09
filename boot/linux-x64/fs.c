@@ -30,8 +30,6 @@
  *   __flang_fs_rename   : 0 = OK, 1 = error (code in *out_err)
  *   __flang_fs_open     : 0 = OK, 1 = error (fd in *out_fd)
  *   __flang_fs_close    : 0 = OK, 1 = error (code in *out_err)
- *   __flang_fs_read     : 0 = OK, 1 = error (count in *out_n; 0 = EOF)
- *   __flang_fs_write    : 0 = OK, 1 = error (count in *out_n)
  *   __flang_fs_getcwd   : 0 = OK, 1 = error (code in *out_err)
  *   __flang_fs_realpath : 0 = OK, 1 = error (code in *out_err)
  *   __flang_fs_temp_dir : 0 = OK, 1 = error (code in *out_err)
@@ -318,28 +316,6 @@ int __flang_fs_close(int32_t fd, int32_t* out_err) {
     return FS_R_ERR;
 }
 
-int __flang_fs_read(int32_t fd, uint8_t* buf, size_t len, size_t* out_n, int32_t* out_err) {
-    if (!buf) { *out_err = FS_INVALID_ARGUMENT; return FS_R_ERR; }
-    int n = _read((int)fd, buf, (unsigned int)len);
-    if (n < 0) {
-        *out_err = fs_err_from_errno(errno ? errno : EIO);
-        return FS_R_ERR;
-    }
-    *out_n = (size_t)n;
-    return FS_R_OK;
-}
-
-int __flang_fs_write(int32_t fd, const uint8_t* buf, size_t len, size_t* out_n, int32_t* out_err) {
-    if (!buf) { *out_err = FS_INVALID_ARGUMENT; return FS_R_ERR; }
-    int n = _write((int)fd, buf, (unsigned int)len);
-    if (n < 0) {
-        *out_err = fs_err_from_errno(errno ? errno : EIO);
-        return FS_R_ERR;
-    }
-    *out_n = (size_t)n;
-    return FS_R_OK;
-}
-
 /* The CRT opens fds 0/1/2 in text mode: reads collapse CRLF and stop at ^Z, writes expand
  * \n to \r\n. Byte-exact protocols over the standard streams must switch them to binary. */
 int __flang_fs_set_binary(int32_t fd) {
@@ -526,28 +502,6 @@ int __flang_fs_close(int32_t fd, int32_t* out_err) {
     if (close((int)fd) == 0) return FS_R_OK;
     *out_err = fs_err_from_errno(errno ? errno : EIO);
     return FS_R_ERR;
-}
-
-int __flang_fs_read(int32_t fd, uint8_t* buf, size_t len, size_t* out_n, int32_t* out_err) {
-    if (!buf) { *out_err = FS_INVALID_ARGUMENT; return FS_R_ERR; }
-    ssize_t n = read((int)fd, buf, len);
-    if (n < 0) {
-        *out_err = fs_err_from_errno(errno ? errno : EIO);
-        return FS_R_ERR;
-    }
-    *out_n = (size_t)n;
-    return FS_R_OK;
-}
-
-int __flang_fs_write(int32_t fd, const uint8_t* buf, size_t len, size_t* out_n, int32_t* out_err) {
-    if (!buf) { *out_err = FS_INVALID_ARGUMENT; return FS_R_ERR; }
-    ssize_t n = write((int)fd, buf, len);
-    if (n < 0) {
-        *out_err = fs_err_from_errno(errno ? errno : EIO);
-        return FS_R_ERR;
-    }
-    *out_n = (size_t)n;
-    return FS_R_OK;
 }
 
 /* POSIX fds have no text mode; nothing to switch. */

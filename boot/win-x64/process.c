@@ -5,12 +5,19 @@
  *   1 = PermissionDenied
  *   2 = IOError
  *   3 = InvalidArgument
+ *   (4 = Cancelled is reported by FLang only)
  *
  * Stdio modes (process.f's `Stdio` enum):
  *   0 = Inherit, 1 = Null, 2 = Pipe.
  *
  * spawn / wait / kill return 0 on success, 1 on error (code in *out_err).
- * Pipe I/O follows POSIX conventions: returns byte count, 0 = EOF, -1 = error.
+ * try_wait returns 0 once the child has exited, -1 while it runs, 1 on error.
+ * exit_fd returns a descriptor that becomes readable when the child exits
+ * (a pidfd on Linux, a kqueue watching the pid on macOS), or -1 where there
+ * is none; the caller closes it.
+ *
+ * On POSIX the parent's pipe ends are non-blocking, and every pipe end is
+ * closed on exec, so a child never inherits a sibling's pipe.
  */
 
 /* glibc declares execvpe only under _GNU_SOURCE, and the define must
@@ -39,6 +46,7 @@
 // that had in fact started.
 #define PROC_R_OK  0
 #define PROC_R_ERR 1
+#define PROC_R_RUNNING (-1)
 
 static int32_t proc_err_from_errno(int e) {
     switch (e) {
@@ -407,14 +415,26 @@ void __flang_proc_release(uintptr_t handle) {
     CloseHandle((HANDLE)handle);
 }
 
-intptr_t __flang_proc_read(int32_t fd, uint8_t* buf, size_t cap) {
-    if (fd < 0) return 0;
-    return _read(fd, buf, (unsigned)cap);
+int __flang_proc_try_wait(uintptr_t handle, int32_t* out_exit, int32_t* out_err) {
+    HANDLE h = (HANDLE)handle;
+    DWORD r = WaitForSingleObject(h, 0);
+    if (r == WAIT_TIMEOUT) return PROC_R_RUNNING;
+    if (r != WAIT_OBJECT_0) {
+        *out_err = proc_err_from_win32(GetLastError());
+        return PROC_R_ERR;
+    }
+    DWORD code = 0;
+    if (!GetExitCodeProcess(h, &code)) {
+        *out_err = proc_err_from_win32(GetLastError());
+        return PROC_R_ERR;
+    }
+    *out_exit = (int32_t)code;
+    return PROC_R_OK;
 }
 
-intptr_t __flang_proc_write(int32_t fd, const uint8_t* buf, size_t len) {
-    if (fd < 0) return -1;
-    return _write(fd, buf, (unsigned)len);
+int32_t __flang_proc_exit_fd(uintptr_t handle) {
+    (void)handle;
+    return -1;
 }
 
 void __flang_proc_close_fd(int32_t fd) {
@@ -448,11 +468,28 @@ const char* __flang_proc_env_at(size_t i) {
 
 extern char** environ;
 
+/* dup2 clears close-on-exec on the copy; a pipe end already at its target
+ * keeps the flag, so clear it by hand. */
 static int dup_to_fd(int src, int target) {
-    if (src == target) return 0;
+    if (src == target) return fcntl(src, F_SETFD, 0);
     if (dup2(src, target) < 0) return -1;
     close(src);
     return 0;
+}
+
+/* Marks both ends close-on-exec and the parent's end non-blocking. */
+static int open_pipe(int fds[2], int parent_end) {
+    if (pipe(fds) < 0) return -1;
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0) return -1;
+    int flags = fcntl(fds[parent_end], F_GETFL);
+    if (flags < 0 || fcntl(fds[parent_end], F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    return 0;
+}
+
+static int32_t exit_code_of(int status) {
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
 }
 
 int __flang_proc_spawn(
@@ -479,9 +516,9 @@ int __flang_proc_spawn(
     int stdout_pipe[2] = {-1, -1};
     int stderr_pipe[2] = {-1, -1};
 
-    if (stdin_mode == STDIO_PIPE && pipe(stdin_pipe) < 0) goto fail_pipe;
-    if (stdout_mode == STDIO_PIPE && pipe(stdout_pipe) < 0) goto fail_pipe;
-    if (stderr_mode == STDIO_PIPE && pipe(stderr_pipe) < 0) goto fail_pipe;
+    if (stdin_mode == STDIO_PIPE && open_pipe(stdin_pipe, 1) < 0) goto fail_pipe;
+    if (stdout_mode == STDIO_PIPE && open_pipe(stdout_pipe, 0) < 0) goto fail_pipe;
+    if (stderr_mode == STDIO_PIPE && open_pipe(stderr_pipe, 0) < 0) goto fail_pipe;
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -583,11 +620,64 @@ int __flang_proc_wait(uintptr_t handle, int32_t* out_exit, int32_t* out_err) {
             return PROC_R_ERR;
         }
     }
-    if (WIFEXITED(status)) *out_exit = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status)) *out_exit = 128 + WTERMSIG(status);
-    else *out_exit = -1;
+    *out_exit = exit_code_of(status);
     return PROC_R_OK;
 }
+
+int __flang_proc_try_wait(uintptr_t handle, int32_t* out_exit, int32_t* out_err) {
+    pid_t pid = (pid_t)handle;
+    int status = 0;
+    for (;;) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == 0) return PROC_R_RUNNING;
+        if (r == pid) break;
+        if (r < 0 && errno == EINTR) continue;
+        *out_err = proc_err_from_errno(errno);
+        return PROC_R_ERR;
+    }
+    *out_exit = exit_code_of(status);
+    return PROC_R_OK;
+}
+
+#if defined(__linux__)
+#include <sys/syscall.h>
+
+int32_t __flang_proc_exit_fd(uintptr_t handle) {
+#ifdef SYS_pidfd_open
+    long fd = syscall(SYS_pidfd_open, (pid_t)handle, 0);
+    return fd < 0 ? -1 : (int32_t)fd;
+#else
+    (void)handle;
+    return -1;
+#endif
+}
+
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+#include <sys/event.h>
+
+/* A child that is already a zombie cannot be watched (ESRCH): the caller
+ * then reaps it with a blocking wait, which returns at once. */
+int32_t __flang_proc_exit_fd(uintptr_t handle) {
+    int kq = kqueue();
+    if (kq < 0) return -1;
+    fcntl(kq, F_SETFD, FD_CLOEXEC);
+    struct kevent ev;
+    EV_SET(&ev, (pid_t)handle, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, 0);
+    if (kevent(kq, &ev, 1, 0, 0, 0) < 0) {
+        close(kq);
+        return -1;
+    }
+    return kq;
+}
+
+#else
+
+int32_t __flang_proc_exit_fd(uintptr_t handle) {
+    (void)handle;
+    return -1;
+}
+
+#endif
 
 int __flang_proc_kill(uintptr_t handle, int32_t* out_err) {
     if (kill((pid_t)handle, SIGKILL) != 0) {
@@ -600,24 +690,6 @@ int __flang_proc_kill(uintptr_t handle, int32_t* out_err) {
 void __flang_proc_release(uintptr_t handle) {
     (void)handle;
     /* Nothing to free on POSIX — wait() reaps the zombie. */
-}
-
-ssize_t __flang_proc_read(int32_t fd, uint8_t* buf, size_t cap) {
-    if (fd < 0) return 0;
-    for (;;) {
-        ssize_t n = read(fd, buf, cap);
-        if (n < 0 && errno == EINTR) continue;
-        return n;
-    }
-}
-
-ssize_t __flang_proc_write(int32_t fd, const uint8_t* buf, size_t len) {
-    if (fd < 0) return -1;
-    for (;;) {
-        ssize_t n = write(fd, buf, len);
-        if (n < 0 && errno == EINTR) continue;
-        return n;
-    }
 }
 
 void __flang_proc_close_fd(int32_t fd) {
