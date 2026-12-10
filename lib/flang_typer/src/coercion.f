@@ -60,8 +60,6 @@ fn prim_kind_of(it: &TypeInterner, t: Ty) PrimitiveKind? {
 // way: unsigned `from` can widen into signed `to` only when `to`'s rank is strictly larger (so the
 // unsigned range fits).
 //
-// `bool` widens to any integer (treating false=0 / true=1).
-//
 // `isize` / `usize` rank: 4 (64-bit target). When 32-bit targets land, thread the pointer width
 // through the engine and parameterise here.
 // ─────────────────────────────────────────────────────────────────────
@@ -91,14 +89,6 @@ fn unsigned_rank(p: PrimitiveKind) i32 {
 pub fn try_integer_widening(it: &TypeInterner, from: Ty, to: Ty) Coercion? {
     let pf = prim_kind_of(it, from) match { Some(p) => p, None => return null }
     let pt = prim_kind_of(it, to) match { Some(p) => p, None => return null }
-
-    // bool → any integer
-    if pf == PrimitiveKind.Bool {
-        if signed_rank(pt) > 0i32 or unsigned_rank(pt) > 0i32 {
-            return Some(simple(to))
-        }
-        return null
-    }
 
     let sf = signed_rank(pf)
     let st = signed_rank(pt)

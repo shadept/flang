@@ -874,7 +874,14 @@ Lexer disambiguation: `?.` is a single token (safe member access) and always win
 - Pointer ↔ pointer: `&T` ↔ `&U` (view cast, programmer's responsibility).
 - `String` ↔ `u8[]`: zero-copy binary reinterpretation.
 
-Implicit: `String` automatically accepted where `u8[]` expected. Reverse (`u8[]` → `String`) requires explicit `as String`.
+**Implicit coercions.** These are the only conversions applied without `as`, and the list is closed to user types:
+
+- integer widening within one signedness (`i8` to `i64`), and unsigned into a strictly wider signed type (`u32` to `i64`). `bool` is not an integer and never widens: `inc(true)` against `inc(x: i32)` is **E2002**, and `true as i32` is how it is written;
+- `f32` to `f64`;
+- `char` to `u8`;
+- `String` to `u8[]`. The reverse requires `as String`;
+- an array `[T; N]` or `&[T; N]` to `T[]` or `&T` (§2.11);
+- a type to its `Type(T)` handle, and `Type(T)` to `TypeInfo` (§2.9).
 
 ---
 
@@ -943,7 +950,7 @@ Case is part of the language (RFC-039): a trailing lambda and named construction
 
 Any function with first parameter `T`, `move T` or `&T` can be called as `value.func(args)`. The dot is sugar for two rewrites, tried in order: `x.f(y)` is `f(x, y)`, and when that does not resolve, `f(&x, y)`. This is how methods work — no `impl` blocks.
 
-**That rewrite is the only implicit reference in the language.** A free call passing `x` where the parameter is `&x` is an error, not an auto-reference; a reference is never implicitly dereferenced to a value; and the coercion ladder (§9.2) is closed to user types. The one user-defined adaptation, `op_deref` (§7.1), turns a reference into another reference and nothing else. Keeping both directions out is what keeps this from becoming C++'s implicit conversions.
+**That rewrite is the only implicit reference in the language.** A free call passing `x` where the parameter is `&x` is an error, not an auto-reference; a reference is never implicitly dereferenced to a value; and the implicit coercions (§5.4) are closed to user types. The one user-defined adaptation, `op_deref` (§7.1), turns a reference into another reference and nothing else. Keeping both directions out is what keeps this from becoming C++'s implicit conversions.
 
 **The receiver follows the first parameter** (§3.2). `f.close()` with `close(self: move FileStream)` moves `f`; `xs.len()` with `len(self: List(T))` reads. A `move self` parameter of a non-copyable type is not reachable through a `&T` receiver or an `op_deref` hop (E2128): the value behind the reference stays with its owner.
 

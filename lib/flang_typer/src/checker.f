@@ -21160,9 +21160,8 @@ test "generic and unqualified variant construction type-checks" {
 }
 
 test "variant payload type mismatch is reported" {
-    // A float payload against an i32 variant - no coercion path exists (bool would widen: bool
-    // coerces to any integer by design; a string literal resolves to Error poison in these
-    // stdlib-less tests).
+    // A float payload against an i32 variant - no coercion path exists (a string literal resolves
+    // to Error poison in these stdlib-less tests).
     let errors = count_check_errors(
         ["pub type Shape = enum { Circle(i32) }\nfn f(x: f64) Shape { return Shape.Circle(x) }\n"],
         ["shapes"],
@@ -21251,8 +21250,8 @@ test "func-typed param called by name is an indirect call" {
 }
 
 test "wrong argument type in a call is reported" {
-    // f64 against i32 has no coercion path (bool would widen by design; string literals are Error
-    // poison in these stdlib-less tests).
+    // f64 against i32 has no coercion path (string literals are Error poison in these stdlib-less
+    // tests).
     let errors = count_check_errors(
         ["fn takes(a: i32) i32 { return a }\nfn f(x: f64) i32 { return takes(x) }\n"],
         ["calls_mismatch"],
