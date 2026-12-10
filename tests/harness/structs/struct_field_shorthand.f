@@ -11,17 +11,17 @@ fn make_point(p: Point) i32 {
 }
 
 pub fn main() i32 {
-    const x: i32 = 42
-    const y: i32 = 10
+    const x = 42
+    const y = 10
 
     // All shorthand
-    let p1: Point = Point { x, y }
+    let p1 = Point { x, y }
 
     // Mixed: shorthand first, explicit second
-    let p2: Point = Point { x, y = 5 }
+    let p2 = Point { x, y = 5 }
 
     // Mixed: explicit first, shorthand last (no trailing comma)
-    let p3: Point = Point { x = 1, y }
+    let p3 = Point { x = 1, y }
 
     // Anonymous struct shorthand
     let a = .{ x, y }

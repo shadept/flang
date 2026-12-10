@@ -13,16 +13,16 @@ fn op_eq(a: Pt, b: Pt) bool {
 }
 
 fn main() i32 {
-    let a: Pt = Pt { x = 1 }
-    let b: Pt = Pt { x = 1 }
-    let p: &Pt = &a
-    let q: &Pt = &b
-    let r: &Pt = &a
+    let a = Pt { x = 1 }
+    let b = Pt { x = 1 }
+    let p = &a
+    let q = &b
+    let r = &a
 
-    let by_value: bool = a == b          // op_eq                  -> true   (1)
-    let by_ref: bool = p == q            // op_eq on the pointees  -> true   (2)
-    let addr_pq: bool = addr_eq(p, q)    // distinct objects       -> false  (4)
-    let addr_pr: bool = addr_eq(p, r)    // same object            -> true   (8)
+    let by_value = a == b          // op_eq                  -> true   (1)
+    let by_ref = p == q            // op_eq on the pointees  -> true   (2)
+    let addr_pq = addr_eq(p, q)    // distinct objects       -> false  (4)
+    let addr_pr = addr_eq(p, r)    // same object            -> true   (8)
 
     return (if by_value { 1 } else { 0 })
          + (if by_ref { 2 } else { 0 })

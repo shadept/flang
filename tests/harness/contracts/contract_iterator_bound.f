@@ -22,7 +22,7 @@ type Iter(T) = contract {
 
 // `Iter($T)` solves `T` from `Counter`'s `next`; `F: fn(T) bool` types the lambda's parameter.
 fn count_where(it: move $I, pred: $F) i32 where I: Iter($T), F: fn(T) bool {
-    let n: i32 = 0
+    let n = 0
     loop {
         const x = it.next()
         if x.is_none() {

@@ -11,9 +11,9 @@ type Config = struct {
 }
 
 pub fn main() i32 {
-    let c = Config { value = 7i32, name = null }
+    let c = Config { value = 7, name = null }
     if c.name.is_some() {
-        return 1i32
+        return 1
     }
     return c.value
 }

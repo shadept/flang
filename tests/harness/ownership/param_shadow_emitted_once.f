@@ -20,12 +20,12 @@ fn addr_of(p: &S) usize {
 // Every address of `self` names the one shadow, so all four agree.
 #allow(W2004)
 fn all_addresses_agree(self: S) bool {
-    const before: usize = &self as usize
-    const again: usize = &self as usize
-    const through_call: usize = addr_of(&self)
+    const before = &self as usize
+    const again = &self as usize
+    const through_call = addr_of(&self)
     // A write lands in that same shadow rather than creating a second one.
     self.a = 5
-    const after_write: usize = &self as usize
+    const after_write = &self as usize
     return before == again and again == through_call and through_call == after_write
 }
 

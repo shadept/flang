@@ -24,14 +24,14 @@ pub fn main() i32 {
     let v: MyVec = .{ a = 0, b = 0, c = 0 }
 
     // Write - desugars to `*op_index_ref(&v, 0) = 10`.
-    v[0usize] = 10i32
-    v[1usize] = 20i32
-    v[2usize] = 30i32
+    v[0] = 10
+    v[1] = 20
+    v[2] = 30
 
     // Address-of - returns the raw pointer from op_index_ref; no copy.
-    inc(&v[0usize])
-    inc(&v[1usize])
+    inc(&v[0])
+    inc(&v[1])
 
     // Read - desugars to `*op_index_ref(&v, i)`.
-    return v[0usize] + v[1usize] + v[2usize]
+    return v[0] + v[1] + v[2]
 }

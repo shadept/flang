@@ -9,6 +9,6 @@ type Wrapper = struct {
 pub fn main() i32 {
     let arr: [u8; 5] = [1, 2, 3, 4, 5]
     let w = Wrapper { data = arr, pos = 0 }
-    let n: usize = w.data.len
+    let n = w.data.len
     return n as i32
 }

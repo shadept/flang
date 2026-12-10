@@ -13,7 +13,7 @@ pub fn main() i32 {
             }
             continue inner
         }
-        const f = { n: i32 =>
+        const f = { n =>
             loop {
                 break outer
             }

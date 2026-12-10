@@ -13,7 +13,7 @@ pub fn getValue(pp: &&Point) i32 {
 }
 
 pub fn main() i32 {
-    let p: Point = Point { x = 99, y = 20 }
-    let ptr: &Point = &p
+    let p = Point { x = 99, y = 20 }
+    let ptr = &p
     return getValue(&ptr)
 }

@@ -16,7 +16,7 @@ type Holder = struct {
 
 pub fn main() i32 {
     let p = Holder { h = open(3) }
-    let r: &Holder? = Some(&p)
+    let r = Some(&p)
     let x = r?.h                       // error E2158: the payload is a copy of `p.h`
     return 0
 }

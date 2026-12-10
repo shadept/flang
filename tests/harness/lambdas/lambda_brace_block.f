@@ -10,16 +10,16 @@ type Point = struct {
 }
 
 fn make() fn(i32) i32 {
-    return { x: i32 => x + 1 }
+    return { x => x + 1 }
 }
 
 pub fn main() i32 {
     const p = Point { x = 20, y = 1 }
-    const b: i32 = {
-        const t: i32 = p.x
+    const b = {
+        const t = p.x
         t + p.y
     }
-    const f: fn(i32) i32 = make()
+    const f = make()
     const g = { a: i32, c: i32 => a - c }
     return f(b) + g(25, 5)
 }

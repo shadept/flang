@@ -20,10 +20,10 @@ fn apply(f: $F, entry: Undo) u32 where F: fn(Undo) u32 {
 pub fn main() i32 {
     let restored = apply({ entry =>
         let present = entry.prev.is_some()
-        let value = entry.prev.unwrap_or(0u32)
-        if present { value } else { 1u32 }
-    }, Undo { key = 1u32, prev = Some(7u32) })
-    if restored != 7u32 {
+        let value = entry.prev.unwrap_or(0)
+        if present { value } else { 1 }
+    }, Undo { key = 1, prev = Some(7) })
+    if restored != 7 {
         return 1
     }
     return 0

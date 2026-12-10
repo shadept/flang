@@ -8,11 +8,11 @@ import std.allocator
 import std.collections.list
 
 fn fill(n: i32) i64 {
-    let xs: List(i64) = list(0, context.temp_allocator)
+    let xs = list(0, context.temp_allocator)
     for i in 0..n {
         xs.push(i as i64)
     }
-    let total: i64 = 0i64
+    let total = 0
     for x in xs {
         total = total + x
     }
@@ -21,9 +21,9 @@ fn fill(n: i32) i64 {
 }
 
 pub fn main() i32 {
-    let arena: ArenaAllocator = arena_allocator(context.allocator)
+    let arena = arena_allocator(context.allocator)
     defer arena.deinit()
-    const sum: i64 = context(temp_allocator = &arena.allocator()) { fill(1000) + fill(2000) }
-    const served: bool = arena.page_count() > 0
-    return if sum == 2498500i64 and served { 0 } else { 1 }
+    const sum = context(temp_allocator = &arena.allocator()) { fill(1000) + fill(2000) }
+    const served = arena.page_count() > 0
+    return if sum == 2498500 and served { 0 } else { 1 }
 }

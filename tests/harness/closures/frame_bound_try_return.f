@@ -12,7 +12,7 @@ fn pick(k: i32) Result(i32, fn() i32) {
 }
 
 pub fn main() i32 {
-    return pick(1i32) match {
+    return pick(1) match {
         Ok(v) => v
         Err(f) => f()
     }

@@ -7,7 +7,7 @@ import core.foreign
 // right after it, nothing else.
 pub fn main() i32 {
     const t = type_info(FString)
-    if t.fields.len != 2usize or t.fields[0].name != "ptr" or t.fields[0].offset != 0usize {
+    if t.fields.len != 2 or t.fields[0].name != "ptr" or t.fields[0].offset != 0 {
         return 1
     }
     if t.fields[1].name != "len" or t.fields[1].offset != size_of(&u8) {
@@ -16,8 +16,8 @@ pub fn main() i32 {
     if size_of(FString) != size_of(&u8) + size_of(usize) {
         return 3
     }
-    const c: FString = "abc".to_fstr()
-    if c.len != 3usize {
+    const c = "abc".to_fstr()
+    if c.len != 3 {
         return 4
     }
     return 0

@@ -17,11 +17,11 @@ fn pick(double: bool) fn(i32) i32 {
 }
 
 pub fn main() i32 {
-    let hs: [fn(i32) i32; 2] = [inc, dbl]
-    const p: &fn(i32) i32 = &hs[1]
-    const by_index: i32 = hs[0](5)
-    const by_deref: i32 = p.*(5)
-    const by_call: i32 = pick(true)(5)
-    const by_branch: i32 = (if by_index > 5 { inc } else { dbl })(5)
+    let hs = [inc, dbl]
+    const p = &hs[1]
+    const by_index = hs[0](5)
+    const by_deref = p.*(5)
+    const by_call = pick(true)(5)
+    const by_branch = (if by_index > 5 { inc } else { dbl })(5)
     return by_index + by_deref + by_call + by_branch - 32
 }

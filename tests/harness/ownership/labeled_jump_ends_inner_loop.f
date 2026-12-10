@@ -15,7 +15,7 @@ fn close(h: move FileHandle) i32 {
 }
 
 pub fn main() i32 {
-    let total: i32 = 0
+    let total = 0
     outer: for i in 0..2 as i32 {
         const h = open(i + 1)
         loop {

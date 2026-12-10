@@ -6,7 +6,7 @@ import std.test
 
 pub fn main() i32 {
     let a: i32 = 1
-    let b: i32 = 2
+    let b = 2
     assert_eq(a, b, "values not equal")
     return 0
 }

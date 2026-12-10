@@ -12,7 +12,7 @@ pub fn setX(p: &Point, value: i32) {
 }
 
 pub fn main() i32 {
-    let p: Point = Point { x = 15, y = 20 }
+    let p = Point { x = 15, y = 20 }
     setX(&p, 100)
     return p.x
 }

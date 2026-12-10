@@ -32,14 +32,14 @@ type NamedInfo = struct {
 }
 
 pub fn main() i32 {
-    let gargs: List(SubExpr) = list(0)
+    let gargs = list(0)
     let info: NamedInfo = .{
         span_start = 100,
         span_length = 3,
         name_len = 3,
         generic_args = move gargs,
     }
-    let sub: SubExpr = SubExpr.Named(move info)
+    let sub = SubExpr.Named(move info)
     return sub match {
         Named(n) => {
             if n.span_start != 100 {

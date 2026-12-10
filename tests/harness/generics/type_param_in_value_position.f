@@ -28,15 +28,15 @@ fn width_of(t: Type($T)) usize {
 pub fn main() i32 {
     let a: List(u32) = elems(4)
     defer a.deinit()
-    a.push(7u32)
-    a.push(9u32)
+    a.push(7)
+    a.push(9)
     if a.len != 2 {
         return 1
     }
-    if a[0] != 7u32 {
+    if a[0] != 7 {
         return 2
     }
-    if a[1] != 9u32 {
+    if a[1] != 9 {
         return 3
     }
 
@@ -44,7 +44,7 @@ pub fn main() i32 {
     let b = elems(4)
     defer b.deinit()
     b.push(1234i64)
-    if b[0] != 1234i64 {
+    if b[0] != 1234 {
         return 4
     }
 

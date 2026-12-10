@@ -27,7 +27,7 @@ pub fn main() i32 {
     const t: Tree(bool) = Tree(bool) { root = .{ value = true, weight = 30 } }
     const n: Tree(bool).Node = t.root
     const s: Shape = Shape.Rect(.{ w = 3, h = 4 })
-    const area: i32 = s match {
+    const area = s match {
         Rect(sz) => sz.w * sz.h
         Dot => 0
     }

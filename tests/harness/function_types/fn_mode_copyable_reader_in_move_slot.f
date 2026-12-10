@@ -21,7 +21,7 @@ fn hand_over(c: move Code, f: fn(move Code) i32) i32 {
 }
 
 pub fn main() i32 {
-    const via_fn: i32 = hand_over(Code.Denied, number)
-    const via_lambda: i32 = hand_over(Code.NotFound, { c: Code => number(c) })
+    const via_fn = hand_over(Code.Denied, number)
+    const via_lambda = hand_over(Code.NotFound, { c: Code => number(c) })
     return via_fn + via_lambda - 15
 }

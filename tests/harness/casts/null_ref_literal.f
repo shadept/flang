@@ -6,7 +6,7 @@
 // exempt from E2122: a zero can never be a laundered address.
 
 pub fn main() i32 {
-    let p: &i32 = 0usize as &i32
+    let p = 0usize as &i32
     if p as usize == 0 {
         return 7
     }

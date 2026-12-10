@@ -17,7 +17,7 @@ pub fn deinit(self: move FileHandle) {}
 
 // Growing the table hands every entry to the new buffer.
 pub fn main() i32 {
-    let d: Dict(i32, FileHandle) = dict()
+    let d = dict()
     for i in 0..21 {
         d.set(i, open(i))
     }

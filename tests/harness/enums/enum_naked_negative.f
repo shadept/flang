@@ -8,7 +8,7 @@ type Sign = enum {
 }
 
 pub fn main() i32 {
-    let s: Sign = Sign.Positive
+    let s = Sign.Positive
     return s match {
         Negative => -1,
         Zero => 0,

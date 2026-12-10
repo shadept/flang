@@ -29,7 +29,7 @@ pub fn main() i32 {
     }
 
     let page = Page { size = 8 }
-    let filled: &Page? = Some(&page)
+    let filled = Some(&page)
     if !filled.present() {
         return 3
     }
@@ -38,7 +38,7 @@ pub fn main() i32 {
     }
 
     // The tagged layout takes the same path and must keep working.
-    let n: i32? = Some(5i32)
+    let n = Some(5i32)
     if !n.present() {
         return 5
     }

@@ -15,6 +15,6 @@ fn make_adder(base: i32) Adder($F) {
 }
 
 pub fn main() i32 {
-    let a = make_adder(50i32)
+    let a = make_adder(50)
     return a.f(5i32)
 }

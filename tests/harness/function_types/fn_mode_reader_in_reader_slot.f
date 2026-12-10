@@ -15,9 +15,9 @@ fn measure(s: &OwnedString, f: fn(OwnedString) usize) usize {
 }
 
 pub fn main() i32 {
-    const s: OwnedString = from_view("owned")
-    const n: usize = measure(&s, len_of)
-    const again: usize = s.view().len
+    const s = from_view("owned")
+    const n = measure(&s, len_of)
+    const again = s.view().len
     s.deinit()
     return (n + again) as i32 - 10
 }

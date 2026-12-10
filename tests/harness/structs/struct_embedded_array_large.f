@@ -23,7 +23,7 @@ fn push_stack(d: &Decoder, val: u8) {
 }
 
 fn buf_sum(d: &Decoder) i32 {
-    let total: i32 = 0
+    let total = 0
     for i in 0..d.buf_len as isize {
         total = total + d.buf[i as usize] as i32
     }
@@ -60,7 +60,7 @@ pub fn main() i32 {
     if buf_sum(&d) != 10 { return 7 }
 
     // Address-of element in embedded array
-    const ptr: &u8 = &d.buf[2]
+    const ptr = &d.buf[2]
     if ptr.* != 3 { return 8 }
 
     // Verify struct size: [u8; 64] + [u8; 16] + usize + usize = 64 + 16 + 8 + 8 = 96

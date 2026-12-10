@@ -11,6 +11,6 @@ fn take(s: move OwnedString, f: fn(move OwnedString) usize) usize {
 }
 
 pub fn main() i32 {
-    const s: OwnedString = from_view("owned")
+    const s = from_view("owned")
     return take(s, { x: OwnedString => x.len }) as i32
 }

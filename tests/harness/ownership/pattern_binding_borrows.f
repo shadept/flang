@@ -16,7 +16,7 @@ fn close(h: move FileHandle) i32 {
 // An aggregate pattern binding names the scrutinee's storage (spec 7.5), so it
 // is not a copy and needs no `move`.
 pub fn main() i32 {
-    let o: FileHandle? = Some(open(3))
+    let o = Some(open(3))
     return o match {
         Some(h) => h.fd,
         None => 0,

@@ -13,7 +13,7 @@ import std.option
 import std.result
 
 fn get(o: i32?) Result(i32, String) {
-    let v: i32 = o ?? {
+    let v = o ?? {
         println("oops")
         return Err("oops")
     }
@@ -21,7 +21,7 @@ fn get(o: i32?) Result(i32, String) {
 }
 
 fn pick(o: i32?) i32 {
-    let v: i32 = o ?? {
+    let v = o ?? {
         println("fallback")
         7
     }
@@ -29,7 +29,7 @@ fn pick(o: i32?) i32 {
 }
 
 fn first(o: i32?, xs: i32[]) i32 {
-    let v: i32 = o ?? if xs.len > 0 { xs[0] } else { return -1 }
+    let v = o ?? if xs.len > 0 { xs[0] } else { return -1 }
     return v
 }
 

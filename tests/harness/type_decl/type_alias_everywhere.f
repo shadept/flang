@@ -28,10 +28,10 @@ fn unbox(b: Shelf(i32)) i32 {
 
 pub fn main() i32 {
     type Pair = (i32, i32)
-    const words: usize = size_of(Word)
-    const pair: usize = size_of(Pair)
-    const shelf: usize = size_of(Shelf(i16))
-    const item: usize = size_of(Box(i64).Item)
+    const words = size_of(Word)
+    const pair = size_of(Pair)
+    const shelf = size_of(Shelf(i16))
+    const item = size_of(Box(i64).Item)
     const ints: Ints = Ints { v = 4 }
     const boxed: Shelf(i32) = Shelf(i32) { v = 5 }
     const on: Flag = Flag.On(6)
@@ -40,15 +40,15 @@ pub fn main() i32 {
     #if type_info(Word).name != "i64" {
         return 1
     }
-    const a: i32 = on match {
+    const a = on match {
         On(x) => x
         Off => 0
     }
-    const b: i32 = high match {
+    const b = high match {
         High(x) => x
         Low => 0
     }
-    const c: i32 = low match {
+    const c = low match {
         High(_) => 100
         Low => 0
     }

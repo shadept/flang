@@ -11,11 +11,11 @@ pub fn main() i32 {
     dict.set(1, 10)
     dict.set(1, 42)
 
-    let v: i32? = dict.get(1)
-    let val: i32 = unwrap_or(v, 0)
+    let v = dict.get(1)
+    let val = unwrap_or(v, 0)
 
     // Length should still be 1
-    let l: usize = dict.len()
+    let l = dict.len()
     if (l != 1) {
         return 1
     }

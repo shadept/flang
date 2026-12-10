@@ -27,7 +27,7 @@ fn get_kind(t: Type($T)) i32 {
 
 pub fn main() i32 {
     // Primitive = 0, Struct = 2
-    let result: i32 = get_kind(i32) + get_kind(Point)
+    let result = get_kind(i32) + get_kind(Point)
     // 0 + 2 = 2
     return result - 2
 }

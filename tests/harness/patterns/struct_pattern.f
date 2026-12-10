@@ -16,7 +16,7 @@ type Named = struct {
 
 fn classify(p: Point) i32 {
     return p match {
-        Point { x = 0, y = 0 } => 0i32
+        Point { x = 0, y = 0 } => 0
         Point { x = 0, y } => y
         Point { x, y = 0 } => x
         Point { x, y } => x + y
@@ -33,7 +33,7 @@ fn id_only(n: Named) i32 {
 fn id_when_active(n: Named) i32 {
     return n match {
         Named { id, active = true, .. } => id
-        Named { .. } => -1i32
+        Named { .. } => -1
     }
 }
 

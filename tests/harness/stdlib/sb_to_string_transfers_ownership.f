@@ -51,7 +51,7 @@ pub fn main() i32 {
 
     // Null terminator just past the text must be 0.
     const term = view.ptr + view.len
-    if term.* != 0u8 {
+    if term.* != 0 {
         return 40
     }
 

@@ -13,21 +13,21 @@ fn take(h: Handle) i32 {
 }
 
 pub fn main() i32 {
-    let h = Handle { fd = 40i32 }
+    let h = Handle { fd = 40 }
 
     // an argument carries no marker
-    let a: i32 = take(h)
+    let a = take(h)
 
     // rebinding
-    let h2 = Handle { fd = 1i32 }
+    let h2 = Handle { fd = 1 }
     let h3 = move h2
 
     // field, index and dereference operands
-    let n: i32 = move h3.fd
-    let xs: [i32; 2] = [1i32, 0i32]
-    let e: i32 = move xs[0]
-    let p: &i32 = &n
-    let d: i32 = move p.*
+    let n = move h3.fd
+    let xs = [1, 0]
+    let e = move xs[0]
+    let p = &n
+    let d = move p.*
 
     return a + e + d
 }

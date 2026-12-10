@@ -9,6 +9,6 @@ fn triple(v: i32) i32 {
 
 // Both hops take their receiver by value, and both payloads are copyable.
 pub fn main() i32 {
-    let some: Option(i32) = Some(1)
+    let some = Some(1)
     return some.map(triple).unwrap_or(0)
 }

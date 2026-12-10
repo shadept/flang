@@ -2,7 +2,7 @@
 //! EXIT: 10
 
 pub fn main() i32 {
-    let sum: i32 = 0
+    let sum = 0
     for i in 0..5 as i32 {
         sum = sum + i
     }

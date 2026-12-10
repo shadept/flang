@@ -7,9 +7,9 @@ import std.string
 
 // `push_all` copies its slice bitwise: an owning element would end up owned twice.
 pub fn main() i32 {
-    let a: List(OwnedString) = list(1)
+    let a = list(1)
     a.push(from_view("x"))
-    let b: List(OwnedString) = list(1)
+    let b = list(1)
     b.push_all(a.as_slice()) // error E2134
     a.deinit()
     b.deinit()

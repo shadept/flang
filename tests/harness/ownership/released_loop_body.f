@@ -15,7 +15,7 @@ fn close(h: move FileHandle) i32 {
 }
 
 pub fn main() i32 {
-    for i in 0i32..3i32 {
+    for i in 0..3 {
         let h = open(i) // warning W2006: a new `h` leaks each iteration
     }
     return 0

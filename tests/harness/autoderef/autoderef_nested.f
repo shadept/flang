@@ -15,6 +15,6 @@ pub fn getValue(o: &Outer) i32 {
 }
 
 pub fn main() i32 {
-    let o: Outer = Outer { inner = Inner { value = 42 } }
+    let o = Outer { inner = Inner { value = 42 } }
     return getValue(&o)
 }

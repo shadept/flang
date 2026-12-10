@@ -36,7 +36,7 @@ pub fn main() i32 {
         return 1
     }
 
-    let b: Box(Inner) = Box(Inner) { pad = 0, inner = Inner { value = 3 } }
+    let b = Box(Inner) { pad = 0, inner = Inner { value = 3 } }
     if b.which() != 2 {
         return 2
     }

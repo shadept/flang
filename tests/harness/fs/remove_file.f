@@ -10,7 +10,7 @@ import std.result
 
 // `File.remove` unlinks the file, and a second removal reports NotFound.
 fn write_fixture(path: String) bool {
-    let f: FileStream = open(path, FileMode.Write) match {
+    let f = open(path, FileMode.Write) match {
         Ok(v) => move v
         Err(_) => return false
     }
@@ -27,7 +27,7 @@ fn is_not_found(e: IoError) bool {
 }
 
 pub fn main() i32 {
-    const f: File = file("flang_remove_file_test.tmp")
+    const f = file("flang_remove_file_test.tmp")
 
     if !write_fixture(f.path) {
         println("write_failed")

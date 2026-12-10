@@ -10,7 +10,7 @@ fn biased(x: $T) i32 {
 }
 
 pub fn main() i32 {
-    const a: i32 = context(bias = 4i32) { biased(1u8) }
-    const b: i32 = biased(1u64)
+    const a = context(bias = 4) { biased(1u8) }
+    const b = biased(1u64)
     return a + b - 1
 }

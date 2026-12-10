@@ -8,7 +8,7 @@ type Color = enum {
 }
 
 pub fn main() i32 {
-    let c: Color = Color.Green
+    let c = Color.Green
     return c match {
         Red => 0,
         Green => 1,

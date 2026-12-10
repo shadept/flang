@@ -27,7 +27,7 @@ fn next(state: &CounterState) i32? {
 
 pub fn main() i32 {
     let c: Counter = .{ start = 10, count = 3 }
-    let sum: i32 = 0
+    let sum = 0
     for x in c {
         sum = sum + x
     }

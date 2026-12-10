@@ -5,7 +5,7 @@
 // Each defer should execute at the end of its enclosing scope
 
 pub fn main() i32 {
-    let x: i32 = 0
+    let x = 0
 
     if (true) {
         defer x = x + 10

@@ -21,13 +21,13 @@ pub fn main() i32 {
         println("FAIL: layout")
         return 1
     }
-    let b = Bits { word = 0x01020304u32 }
-    if b.bytes[0] != 4u8 and b.bytes[0] != 1u8 {
+    let b = Bits { word = 0x01020304 }
+    if b.bytes[0] != 4 and b.bytes[0] != 1 {
         println("FAIL: members do not overlap")
         return 1
     }
-    b.bytes[0] = 0xFFu8
-    if b.word == 0x01020304u32 {
+    b.bytes[0] = 0xFF
+    if b.word == 0x01020304 {
         println("FAIL: write through one member not seen by another")
         return 1
     }

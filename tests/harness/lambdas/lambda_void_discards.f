@@ -27,7 +27,7 @@ fn doubled(x: i32) i32 {
 
 pub fn main() i32 {
     each(2) { doubled(it) }
-    let total: i32 = 0
+    let total = 0
     visit(4) { i => bump(&total, i) }
     visit(3) { bump(&total, it * 10) }
     return total + 6

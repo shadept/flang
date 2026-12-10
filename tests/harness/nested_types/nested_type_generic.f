@@ -28,7 +28,7 @@ pub fn main() i32 {
     const pr: Outer(u8).Pair(bool) = .{ a = 3, b = true }
     const d: Outer(u8).Pair(bool).Deep = Outer(u8).Pair(bool).Deep.Yes(4)
     const anon: struct { type K = i32, k: K } = .{ k = 7 }
-    const name: String = type_of(pr).name
+    const name = type_of(pr).name
     println(name)
     return o.p.b + wrap(1.5f64) + anon.k + (name.len as i32)
 }

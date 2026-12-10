@@ -23,7 +23,7 @@ fn fallback() i32 {
 }
 
 fn checked(ok: bool) i32 {
-    let v: i32 = parse(ok) ?? return -2
+    let v = parse(ok) ?? return -2
     return v
 }
 

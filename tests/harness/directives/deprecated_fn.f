@@ -12,6 +12,6 @@ fn bar() i32 {
 }
 
 pub fn main() i32 {
-    let _x: i32 = foo()
+    let _x = foo()
     return 0
 }

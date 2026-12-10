@@ -18,7 +18,7 @@ fn close(h: move FileHandle) i32 {
 pub fn main() i32 {
     let a = open(3)
     let b = open(4)
-    let x: FileHandle? = Some(move a)
-    let y: FileHandle? = Some(b)   // error E2124
+    let x = Some(move a)
+    let y = Some(b)   // error E2124
     return 0
 }

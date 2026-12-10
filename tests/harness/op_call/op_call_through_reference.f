@@ -41,11 +41,11 @@ fn op_call(self: &Arms($R), value: i32, handler: $F) where F: fn(i32) R {
 }
 
 pub fn main() i32 {
-    let c: Counter = Counter { n = 1 }
+    let c = Counter { n = 1 }
     if bump(&c) != 3 {
         return 1
     }
-    const e: Event = first_arm { on =>
+    const e = first_arm { on =>
         on(41) { Event.Got(it) }
         on(7) { Event.Stop }
     }

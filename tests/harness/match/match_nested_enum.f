@@ -12,8 +12,8 @@ type Outer = enum {
 }
 
 pub fn main() i32 {
-    let inner: Inner = Inner.Value(42)
-    let outer: Outer = Outer.Wrapped(inner)
+    let inner = Inner.Value(42)
+    let outer = Outer.Wrapped(inner)
     
     return outer match {
         Direct(x) => x,

@@ -19,7 +19,7 @@ fn deinit(self: move FileHandle) {}
 
 // The reference form binds `&FileHandle`, so the loop does not copy.
 pub fn main() i32 {
-    let xs: List(FileHandle) = list(2)
+    let xs = list(2)
     xs.push(open(3))
     let total = 0
     for &h in xs {

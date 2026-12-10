@@ -8,9 +8,9 @@ import std.collections.list
 pub fn main() i32 {
     let fs: List(fn() i32) = list(4)
     defer fs.deinit()
-    for i in 0i32..3i32 {
-        const v: i32 = i
-        const p: &List(fn() i32) = &fs
+    for i in 0..3 {
+        const v = i
+        const p = &fs
         p.push({ => v }) // error E2167
     }
     return 0

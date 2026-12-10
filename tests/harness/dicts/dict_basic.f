@@ -11,11 +11,11 @@ pub fn main() i32 {
     dict.set(1, 10)
     dict.set(2, 20)
 
-    let v1: i32? = dict.get(1)
-    let v2: i32? = dict.get(2)
+    let v1 = dict.get(1)
+    let v2 = dict.get(2)
 
-    let val1: i32 = unwrap_or(v1, 0)
-    let val2: i32 = unwrap_or(v2, 0)
+    let val1 = unwrap_or(v1, 0)
+    let val2 = unwrap_or(v2, 0)
 
     // Test contains
     if (dict.contains(1) == false) {
@@ -26,7 +26,7 @@ pub fn main() i32 {
     }
 
     // Test len
-    let len1: usize = dict.len()
+    let len1 = dict.len()
     if (len1 != 2) {
         return 3
     }

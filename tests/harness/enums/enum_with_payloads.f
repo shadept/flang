@@ -8,9 +8,9 @@ type Message = enum {
 }
 
 pub fn main() i32 {
-    let m1: Message = Message.Echo(42)
-    let m2: Message = Message.Move(10, 20)
-    let m3: Message = Message.Quit
+    let m1 = Message.Echo(42)
+    let m2 = Message.Move(10, 20)
+    let m3 = Message.Quit
     
     return m1 match {
         Quit => 0,

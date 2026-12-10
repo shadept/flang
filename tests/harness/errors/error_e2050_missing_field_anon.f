@@ -9,6 +9,6 @@ type Point = struct {
 }
 
 pub fn main() i32 {
-    let p: Point = .{ x = 10i32 }
+    let p: Point = .{ x = 10 }
     return p.x
 }

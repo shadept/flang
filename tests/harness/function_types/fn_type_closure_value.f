@@ -13,9 +13,9 @@ fn apply(x: i32, f: fn(i32) i32) i32 {
 }
 
 pub fn main() i32 {
-    let k: i32 = 3
+    let k = 3
     let g = { v: i32 => v * k }
-    let h: fn(i32) i32 = { v: i32 => v - k }
-    const s: Handler = Handler { on = { v: i32 => v + k } }
+    let h: fn(i32) i32 = { v => v - k }
+    const s = Handler { on = { v => v + k } }
     return apply(10, g) + h(10) + s.on(2)
 }

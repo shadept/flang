@@ -10,7 +10,7 @@ import std.option
 import std.string
 
 pub fn main() i32 {
-    let d: Dict(String, OwnedString) = dict()
+    let d = dict()
     defer d.deinit()
 
     d.set("hello", from_view("seven"))
@@ -23,5 +23,5 @@ pub fn main() i32 {
         return 2
     }
 
-    return 7i32
+    return 7
 }

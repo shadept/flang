@@ -4,7 +4,7 @@
 // function used to ICE during specialization (docs/known-issues.md).
 
 fn inner(_tag: $T) i32 {
-    let a: [i32; 4] = [7; 4]
+    let a = [7; 4]
     return a[0]
 }
 

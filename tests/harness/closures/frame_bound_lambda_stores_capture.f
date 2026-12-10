@@ -10,6 +10,6 @@ pub fn main() i32 {
     let fs: List(fn() i32) = list(4)
     defer fs.deinit()
     const add: fn(fn() i32) = { c: fn() i32 => fs.push(c) } // error E2167
-    add({ => 1i32 })
+    add({ => 1 })
     return 0
 }

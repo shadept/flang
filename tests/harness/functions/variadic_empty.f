@@ -2,7 +2,7 @@
 //! EXIT: 0
 
 fn sum(..nums: i32) i32 {
-    let total: i32 = 0
+    let total = 0
     for n in nums {
         total = total + n
     }

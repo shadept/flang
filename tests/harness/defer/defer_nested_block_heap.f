@@ -22,7 +22,7 @@ pub fn main() i32 {
     defer outer_sb.deinit()
     outer_sb.append("outer-done")
 
-    for i in 0usize..4usize {
+    for i in 0..4usize {
         if i % 2 == 0 {
             let sb = string_builder(32)
             defer sb.deinit()

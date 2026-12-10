@@ -11,7 +11,7 @@ fn g(first: i32, xs: &List(i32)) i32 {
 
 // The element lives in the buffer `g` may grow while it reads `first`.
 pub fn main() i32 {
-    let xs: List(i32) = list(1)
+    let xs = list(1)
     defer xs.deinit()
     xs.push(3)
     return g(xs[0], &xs)           // error E2133

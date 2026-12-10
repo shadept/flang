@@ -6,7 +6,7 @@
 import std.io.print
 
 pub fn main() {
-    let src: [i32; 3] = [123, 456, 789]
+    let src = [123, 456, 789]
     let dst: [i32; 3]
     copy_to(src, dst)
     println(dst[1])

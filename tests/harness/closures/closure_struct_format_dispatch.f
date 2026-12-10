@@ -26,10 +26,10 @@ pub fn format(self: &Deferred($F), w: Writer, spec: String) {
 
 pub fn main() i32 {
     let x = 42i32
-    let d = deferred { w: Writer =>
-        w.write_str("a")
-        x.format(w, "")
-        w.write_str("b")
+    let d = deferred {
+        it.write_str("a")
+        x.format(it, "")
+        it.write_str("b")
     }
 
     let out = string_builder(16)

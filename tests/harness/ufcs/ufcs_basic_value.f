@@ -11,7 +11,7 @@ fn add_five(x: &i32) i32 {
 }
 
 pub fn main() i32 {
-    let n: i32 = 5
+    let n = 5
     // UFCS chaining: n.double().add_five() -> add_five(&double(&n))
     // Lowering should introduce temp for intermediate result
     return n.double().add_five()

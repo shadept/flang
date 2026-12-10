@@ -10,7 +10,7 @@ import std.task
 // the scope has joined them.
 pub fn main() i32 {
     concurrent {
-        const msg: String = "task reads message"
+        const msg = "task reads message"
         defer println("body defer")
         scope.launch { println(msg) }
     }

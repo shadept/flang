@@ -16,7 +16,7 @@ pub fn main() i32 {
         or op_mod(a, 4) != 3 {
         return 2
     }
-    if op_neg(a) != -7 or op_bnot(0u8) != 255u8 or op_shl(1u32, 4u32) != 16u32 or op_band(6i32,
+    if op_neg(a) != -7 or op_bnot(0u8) != 255 or op_shl(1u32, 4u32) != 16 or op_band(6i32,
         3i32) != 2 or op_bxor(6i32, 3i32) != 5 {
         return 3
     }

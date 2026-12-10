@@ -24,7 +24,7 @@ type Iter = contract {
 // `I.Item` is the element type `Counter`'s `next` solves, in a parameter and the return type;
 // `I.Item: copyable` lets the body copy it.
 fn last_or(it: move $I, fallback: I.Item) I.Item where I: Iter, I.Item: copyable {
-    let out: I.Item = fallback
+    let out = fallback
     loop {
         const x = it.next()
         if x.is_none() {
@@ -37,5 +37,5 @@ fn last_or(it: move $I, fallback: I.Item) I.Item where I: Iter, I.Item: copyable
 
 pub fn main() i32 {
     const c = Counter { n = 0, limit = 10 }
-    return last_or(c, -1i32)
+    return last_or(c, -1)
 }

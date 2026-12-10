@@ -9,7 +9,7 @@ type Example = enum {
 }
 
 pub fn main() i32 {
-    let d: Example = Example.D
+    let d = Example.D
     return d match {
         A => 0,
         B => 1,

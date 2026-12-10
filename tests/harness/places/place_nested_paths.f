@@ -21,7 +21,7 @@ type Holder = struct { c: Counter, arr: [i32; 3] }
 type Outer  = struct { h: Holder }
 
 pub fn main() i32 {
-    let flags: i32 = 0
+    let flags = 0
 
     // 1. mutating call through a two-hop receiver
     let a = Outer { h = Holder { c = Counter { n = 0 }, arr = [0, 0, 0] } }

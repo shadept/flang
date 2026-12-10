@@ -9,7 +9,7 @@ type Status = enum {
 
 pub fn main() i32 {
     // Fully qualified construction
-    let s1: Status = Status.Running
+    let s1 = Status.Running
     
     // Short form construction (when type is known)
     let s2: Status = Idle

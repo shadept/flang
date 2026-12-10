@@ -17,10 +17,10 @@ fn run(f: $F) i32 where F: fn() i32 {
 }
 
 pub fn main() i32 {
-    const it: i32 = 10
-    const a: i32 = apply({ it * 2 }, 3)
-    const b: i32 = bounded(4) { it + 1 }
-    const c: i32 = run { it }
-    const d: i32 = bounded(5) { bounded(it) { it * 2 } }
+    const it = 10
+    const a = apply({ it * 2 }, 3)
+    const b = bounded(4) { it + 1 }
+    const c = run { it }
+    const d = bounded(5) { bounded(it) { it * 2 } }
     return a + b + c + d + 11
 }

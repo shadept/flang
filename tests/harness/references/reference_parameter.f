@@ -6,6 +6,6 @@ pub fn getValue(ptr: &i32) i32 {
 }
 
 pub fn main() i32 {
-    let x: i32 = 10
+    let x = 10
     return getValue(&x)
 }

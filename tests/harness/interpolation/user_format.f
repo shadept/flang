@@ -21,7 +21,7 @@ pub fn format(self: Point, w: Writer, spec: String) {
 }
 
 pub fn main() i32 {
-    let p = Point { x = 3i32, y = 4i32 }
+    let p = Point { x = 3, y = 4 }
     let msg = $"{p}"
     defer msg.deinit()
     print(msg.view())

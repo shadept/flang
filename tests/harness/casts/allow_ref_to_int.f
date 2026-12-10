@@ -11,7 +11,7 @@ fn read_addr(p: &i32) usize {
 }
 
 pub fn main() i32 {
-    let x: i32 = 42
+    let x = 42
     if read_addr(&x) == 0 {
         return 1
     }

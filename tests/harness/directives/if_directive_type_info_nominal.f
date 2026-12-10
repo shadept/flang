@@ -15,7 +15,7 @@ type Point = struct {
 }
 
 pub fn main() i32 {
-    let score: i32 = 0
+    let score = 0
     #if type_info(Point).copyable {
         score = score + 1
     }

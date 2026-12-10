@@ -18,7 +18,7 @@ fn close(h: move FileHandle) i32 {
 
 // `push` takes ownership of its element.
 pub fn main() i32 {
-    let xs: List(FileHandle) = list(2)
+    let xs = list(2)
     let h = open(3)
     xs.push(h)
     return h.fd                    // error E2123

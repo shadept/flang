@@ -14,6 +14,6 @@ fn apply(f: fn(i32) i32, x: i32) i32 {
 }
 
 pub fn main() i32 {
-    const f: fn(i32) i32 = add
-    return context(offset = 10i32) { apply(f, 1i32) }
+    const f = add
+    return context(offset = 10) { apply(f, 1) }
 }

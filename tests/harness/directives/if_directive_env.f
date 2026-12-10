@@ -5,7 +5,7 @@
 // that must be unwrapped with `??` before comparison.
 
 pub fn main() i32 {
-    let result: i32 = 1
+    let result = 1
 
     // Absent variable: `??` supplies the fallback
     #if (runtime.env["FLANG_TEST_SURELY_UNSET_XYZ"] ?? "fallback") == "fallback" {

@@ -8,6 +8,6 @@ fn twice(x: $T) (T, T) where T: copyable {
 }
 
 pub fn main() i32 {
-    const p = twice(3i32)
+    const p = twice(3)
     return p.0 + p.1
 }

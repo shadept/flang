@@ -20,7 +20,7 @@ fn report(status: i32, err: i32) {
 }
 
 pub fn main() i32 {
-    let err: i32 = 0
+    let err = 0
     report(writes_out(&err), err)
     return 0
 }

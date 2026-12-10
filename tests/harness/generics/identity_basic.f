@@ -6,6 +6,6 @@ pub fn identity(x: move $T) T {
 }
 
 pub fn main() i32 {
-    let v: i32 = identity(42)
+    let v = identity(42)
     return v
 }

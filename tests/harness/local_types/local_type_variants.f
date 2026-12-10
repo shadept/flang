@@ -45,7 +45,7 @@ pub fn main() i32 {
         Go(n) => n
         Wait => 0
     }
-    let xs: List(i32) = list(0)
+    let xs = list(0)
     defer xs.deinit()
     const empty = first_or(&xs, 20)
     xs.push(10)

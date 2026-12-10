@@ -16,7 +16,7 @@
 #make_os_check(is_windows)
 
 pub fn main() i32 {
-    let expected: bool = false
+    let expected = false
     #if platform.os == "windows" {
         expected = true
     }

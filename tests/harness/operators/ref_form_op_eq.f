@@ -14,15 +14,15 @@ fn op_eq(a: &Handle, b: &Handle) bool {
 }
 
 fn main() i32 {
-    let h: Handle = Handle { fd = 3 }
-    let g: Handle = Handle { fd = 3 }
-    let p: &Handle = &h
-    let q: &Handle = &g
+    let h = Handle { fd = 3 }
+    let g = Handle { fd = 3 }
+    let p = &h
+    let q = &g
 
-    let direct: bool = op_eq(&h, &g)     // fields equal             -> true   (1)
-    let via_op: bool = h == g            // rung 4, no copy          -> true   (2)
-    let via_ref: bool = p == q           // pointees, rung 4         -> true   (4)
-    let same: bool = addr_eq(p, q)       // distinct objects         -> false  (8)
+    let direct = op_eq(&h, &g)     // fields equal             -> true   (1)
+    let via_op = h == g            // rung 4, no copy          -> true   (2)
+    let via_ref = p == q           // pointees, rung 4         -> true   (4)
+    let same = addr_eq(p, q)       // distinct objects         -> false  (8)
 
     return (if direct { 1 } else { 0 })
          + (if via_op { 2 } else { 0 })

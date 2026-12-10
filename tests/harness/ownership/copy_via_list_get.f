@@ -20,7 +20,7 @@ fn close(h: move FileHandle) i32 {
 // `get` copies its element, so it requires `T: copyable`: the error names this file, not
 // `stdlib/std/list.f`.
 pub fn main() i32 {
-    let xs: List(FileHandle) = list(2)
+    let xs = list(2)
     xs.push(open(3))
     let got = xs.get(0)
     return got.unwrap().fd

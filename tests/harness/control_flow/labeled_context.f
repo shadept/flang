@@ -15,10 +15,10 @@ fn note(tag: String) {
 }
 
 pub fn main() i32 {
-    let seen: i32 = 0
+    let seen = 0
     outer: loop {
         defer note("out")
-        context(level = 4i32) {
+        context(level = 4) {
             defer note("in")
             for _i in 0..3 as i32 {
                 seen = context.level

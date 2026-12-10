@@ -20,22 +20,22 @@ fn emit(tag: String) {
 }
 
 pub fn main() i32 {
-    let bad_counter: i32 = 0
+    let bad_counter = 0
     defer emit("outer")
 
-    for i in 0usize..3usize {
+    for i in 0..3usize {
         defer emit("body-defer")
-        if i == 0usize {
+        if i == 0 {
             emit("iter:0")
         }
-        else if i == 1usize {
+        else if i == 1 {
             emit("iter:1")
         }
         else {
             emit("iter:2")
         }
 
-        if i == 1usize {
+        if i == 1 {
             defer emit("inner-defer")
             emit("before-continue")
             continue

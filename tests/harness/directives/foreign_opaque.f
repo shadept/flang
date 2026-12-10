@@ -13,7 +13,7 @@ pub fn main() i32 {
     if c.is_none() {
         return 1
     }
-    const h: &Counter = c.unwrap()
+    const h = c.unwrap()
     counter_add(h, 2)
     println(counter_get(h))
     counter_free(h)

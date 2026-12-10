@@ -20,7 +20,7 @@ fn main() i32 {
     let c = counting_allocator(context.allocator)
     let a = c.allocator()
 
-    let xs: List(OwnedString) = list(2, &a)
+    let xs = list(2, &a)
     xs.push(from_view("hello", &a))
     xs.push(from_view("world", &a))
     xs.deinit()

@@ -14,12 +14,12 @@ import std.io.print
 import std.simd
 
 pub fn main() i32 {
-    let byte: u8 = 0xAB
+    let byte = 0xAB
     const src = v128_splat_u8(byte)
 
     // Round-trip through memory: proves the struct carried real bytes across the C boundary, not a
     // pointer or a truncated value.
-    let buf: [u8; 16] = [0; 16]
+    let buf = [0; 16]
     v128_store(&buf[0], src)
     if buf[0] != 0xAB or buf[15] != 0xAB {
         println("FAIL: store did not write all lanes")
@@ -28,18 +28,18 @@ pub fn main() i32 {
 
     // Load it back and compare by value - both argument and return are aggregates here.
     const loaded = v128_load(&buf[0])
-    if v128_movemask(v128_cmpeq_u8(loaded, src)) != 65535u32 {
+    if v128_movemask(v128_cmpeq_u8(loaded, src)) != 65535 {
         println("FAIL: round-tripped vector did not compare equal")
         return 1
     }
 
-    let low: u8 = 0x0F
+    let low = 0x0F
     const a = v128_splat_u8(low)
-    if v128_count_true(v128_cmpeq_u8(a, a)) != 16u32 {
+    if v128_count_true(v128_cmpeq_u8(a, a)) != 16 {
         println("FAIL: self-comparison should set all 16 lanes")
         return 1
     }
-    if v128_movemask(v128_cmpeq_u8(a, v128_not(a))) != 0u32 {
+    if v128_movemask(v128_cmpeq_u8(a, v128_not(a))) != 0 {
         println("FAIL: a vector must not equal its complement")
         return 1
     }

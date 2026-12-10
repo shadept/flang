@@ -31,7 +31,7 @@ fn less(a: $T, b: T) bool where T: Ordered {
 }
 
 pub fn main() i32 {
-    if !less(1i32, 2i32) or !less('a', 'b') or less(2.5f64, 1.0f64) {
+    if !less(1i32, 2) or !less('a', 'b') or less(2.5f64, 1.0) {
         return 1
     }
     const s: String = "abc"
@@ -49,11 +49,11 @@ pub fn main() i32 {
     if xs.binary_search(5).unwrap() != 2 or xs.lower_bound(4) != 2 {
         return 5
     }
-    let l: List(i32) = list(3)
+    let l = list(3)
     defer l.deinit()
     l.push(4i32)
-    l.push(9i32)
-    l.push(2i32)
+    l.push(9)
+    l.push(2)
     if l.iter().max().unwrap() != 9 or l.iter().min_by({ x => 0 - x }).unwrap() != 9 {
         return 6
     }

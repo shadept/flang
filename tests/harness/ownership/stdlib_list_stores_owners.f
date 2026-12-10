@@ -17,7 +17,7 @@ fn close(h: move FileHandle) i32 {
 
 // A temporary and a binding both reach the list through `push` and `insert`.
 pub fn main() i32 {
-    let xs: List(FileHandle) = list(2)
+    let xs = list(2)
     xs.push(open(3))
     let h = open(4)
     xs.insert(0, h)

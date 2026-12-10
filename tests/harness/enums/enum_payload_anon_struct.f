@@ -18,9 +18,9 @@ type Shape = enum {
 }
 
 pub fn main() i32 {
-    let s: Shape = Shape.Pt(.{ x = 20i32, y = 22i32 })
+    let s = Shape.Pt(.{ x = 20, y = 22 })
     return s match {
         Pt(p) => p.x + p.y,
-        Empty => 0i32,
+        Empty => 0,
     }
 }

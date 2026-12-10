@@ -14,8 +14,8 @@ pub fn op_cmp(lhs: Box, rhs: Box) Ord {
 }
 
 pub fn main() i32 {
-    let small: Box = Box { size = 5 }
-    let large: Box = Box { size = 10 }
+    let small = Box { size = 5 }
+    let large = Box { size = 10 }
 
     // op_lt is not defined, should auto-derive from op_cmp
     return if (small < large) { 1 } else { 0 }

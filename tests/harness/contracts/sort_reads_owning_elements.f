@@ -17,7 +17,7 @@ pub fn op_cmp(a: Handle, b: Handle) Ord {
 }
 
 pub fn main() i32 {
-    let xs: List(Handle) = list(3)
+    let xs = list(3)
     defer xs.deinit()
     xs.push(Handle { fd = 9 })
     xs.push(Handle { fd = 2 })

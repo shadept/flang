@@ -7,5 +7,5 @@ fn apply(f: fn(i32) i32, x: i32) i32 {
 }
 
 pub fn main() i32 {
-    return apply({ x: i32 => return x * 2 }, 21)
+    return apply({ return it * 2 }, 21)
 }

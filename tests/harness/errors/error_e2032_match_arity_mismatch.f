@@ -7,7 +7,7 @@ type Point = enum {
 }
 
 pub fn main() i32 {
-    let p: Point = Point.Coordinate(10, 20)
+    let p = Point.Coordinate(10, 20)
     
     // Error: Coordinate has 2 fields, pattern has 1
     return p match {

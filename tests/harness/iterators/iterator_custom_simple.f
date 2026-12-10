@@ -21,7 +21,7 @@ fn next(c: &Countdown) i32? {
 
 pub fn main() i32 {
     let cd: Countdown = .{ from = 5 }
-    let sum: i32 = 0
+    let sum = 0
     for x in cd {
         sum = sum + x
     }

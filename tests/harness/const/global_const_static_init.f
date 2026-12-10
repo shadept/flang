@@ -22,8 +22,8 @@ type Outer = struct {
 
 const NEG: i32 = -7
 const WIDE: u64 = 0xFFFF_FFFF_FFFF_FFFF
-const LETTER: char = 'A'
-const FLAG: bool = true
+const LETTER = 'A'
+const FLAG = true
 
 const NESTED = Outer {
     inner = Inner { a = 200, b = -1 },

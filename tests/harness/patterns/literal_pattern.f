@@ -22,8 +22,8 @@ fn test_byte_literal_pattern() bool {
     let c: u8 = 65
     let result = c match {
         65 => 1i32
-        66 => 2i32
-        _ => 0i32
+        66 => 2
+        _ => 0
     }
     return result == 1
 }
@@ -32,7 +32,7 @@ fn test_bool_literal_pattern() bool {
     let b = true
     let result = b match {
         true => 10i32
-        false => 20i32
+        false => 20
     }
     return result == 10
 }
@@ -51,9 +51,9 @@ fn test_enum_byte_subpattern() bool {
     let tok = Token.Char(b'l')
     let result = tok match {
         Char(b'l') => 1i32
-        Char(b'w') => 2i32
-        Char(b'c') => 3i32
-        _ => 0i32
+        Char(b'w') => 2
+        Char(b'c') => 3
+        _ => 0
     }
     return result == 1
 }
@@ -62,9 +62,9 @@ fn test_enum_byte_subpattern_fallthrough() bool {
     let tok = Token.Char(b'w')
     let result = tok match {
         Char(b'l') => 1i32
-        Char(b'w') => 2i32
-        Char(b'c') => 3i32
-        _ => 0i32
+        Char(b'w') => 2
+        Char(b'c') => 3
+        _ => 0
     }
     return result == 2
 }
@@ -73,8 +73,8 @@ fn test_enum_byte_subpattern_wildcard() bool {
     let tok = Token.Char(b'x')
     let result = tok match {
         Char(b'l') => 1i32
-        Char(b'w') => 2i32
-        _ => 0i32
+        Char(b'w') => 2
+        _ => 0
     }
     return result == 0
 }
@@ -83,9 +83,9 @@ fn test_multiple_integer_literals() bool {
     let x: i32 = 3
     let result = x match {
         1 => 10i32
-        2 => 20i32
-        3 => 30i32
-        _ => 0i32
+        2 => 20
+        3 => 30
+        _ => 0
     }
     return result == 30
 }
@@ -94,9 +94,9 @@ fn test_enum_none_with_literal() bool {
     let tok = Token.None
     let result = tok match {
         Char(b'a') => 1i32
-        Num(0) => 2i32
-        None => 3i32
-        _ => 0i32
+        Num(0) => 2
+        None => 3
+        _ => 0
     }
     return result == 3
 }

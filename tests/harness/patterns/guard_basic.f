@@ -10,18 +10,18 @@ type Temp = enum {
 
 fn classify(t: Temp) i32 {
     return t match {
-        Reading(v) if v < 0 => -1i32
-        Reading(0) => 0i32
-        Reading(v) if v > 0 and v < 100 => 1i32
-        Reading(_) => 2i32
-        Sensor => 99i32
+        Reading(v) if v < 0 => -1
+        Reading(0) => 0
+        Reading(v) if v > 0 and v < 100 => 1
+        Reading(_) => 2
+        Sensor => 99
     }
 }
 
 fn sign(n: i32) i32 {
     return n match {
-        0 => 0i32
-        _ => if n < 0 { -1i32 } else { 1i32 }
+        0 => 0
+        _ => if n < 0 { -1 } else { 1 }
     }
 }
 

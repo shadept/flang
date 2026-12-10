@@ -19,22 +19,22 @@ fn next(it: &CounterRef) &i32? {
 }
 
 pub fn main() i32 {
-    let xs: List(i32) = list(0)
+    let xs = list(0)
     defer xs.deinit()
-    xs.push(1i32)
-    xs.push(2i32)
-    xs.push(3i32)
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
     for &x in xs { x.* = x.* * 10 } // 10, 20, 30
     const s = xs.as_slice()
     for &x in s { x.* = x.* + 1 } // 11, 21, 31
-    let sum = 0i32
+    let sum = 0
     for x in xs { sum = sum + x } // 63
     let c = Counter { n = 5 }
     for &n in c { n.* = n.* -32 } // -27
-    let arr: [i32; 3] = [1, 2, 3]
+    let arr = [1, 2, 3]
     // POSIX exit codes are 8-bit, so the total stays under 256.
     for &a in arr { a.* = a.* * 30 } // 30, 60, 90 - in place
-    let asum = 0i32
+    let asum = 0
     for a in arr { asum = asum + a } // 180
     return sum + c.n + asum
 }

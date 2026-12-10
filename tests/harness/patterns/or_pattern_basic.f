@@ -19,9 +19,9 @@ fn primary(c: Color) bool {
 
 fn classify(n: i32) i32 {
     return n match {
-        1 | 2 | 3 => 1i32
-        4 | 5 | 6 => 2i32
-        _ => 0i32
+        1 | 2 | 3 => 1
+        4 | 5 | 6 => 2
+        _ => 0
     }
 }
 

@@ -24,10 +24,10 @@ pub fn main() i32 {
         if entry.prev.is_some() {
             entry.prev.unwrap()
         } else {
-            0u32
+            0
         }
-    }, Undo { key = 1u32, prev = Some(7u32) })
-    if restored != 7u32 {
+    }, Undo { key = 1, prev = Some(7) })
+    if restored != 7 {
         return 1
     }
     return 0

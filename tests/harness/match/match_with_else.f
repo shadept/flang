@@ -9,12 +9,12 @@ type Command = enum {
 }
 
 pub fn main() i32 {
-    let c1: Command = Command.Quit
-    let c2: Command = Command.Move(3, 7)
-    let c3: Command = Command.Write(99)
+    let c1 = Command.Quit
+    let c2 = Command.Move(3, 7)
+    let c3 = Command.Write(99)
     
     // Using else clause instead of matching all variants
-    let r1: i32 = c1 match {
+    let r1 = c1 match {
         Quit => 0,
         else => 100
     }

@@ -16,7 +16,7 @@ fn doubled_nonzero(xs: i32[]) i32? {
 }
 
 pub fn main() i32 {
-    let xs: i32[] = [0, 0, 7, 1]
+    let xs = [0, 0, 7, 1]
     let result = doubled_nonzero(xs)
     if result.is_none() { return 1 }
     if result.unwrap() != 14 { return 2 }

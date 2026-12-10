@@ -7,5 +7,5 @@ fn pick(x: $T) T where T: sortable {
 }
 
 pub fn main() i32 {
-    return pick(1i32)
+    return pick(1)
 }

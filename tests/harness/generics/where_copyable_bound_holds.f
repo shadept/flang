@@ -18,5 +18,5 @@ fn touch(x: $T) where T: copyable {
 pub fn main() i32 {
     const p = dup(3i32)
     touch(p)
-    return p.0 + p.1 + twice(1i32)
+    return p.0 + p.1 + twice(1)
 }

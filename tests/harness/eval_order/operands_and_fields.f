@@ -27,17 +27,17 @@ fn tick_usize(counter: &usize) usize {
 
 pub fn main() i32 {
     // Left operand first: 1 - 2, not 2 - 1.
-    let a: i32 = 0
+    let a = 0
     println(tick(&a) - tick(&a))
 
     // Struct fields initialize in written order.
-    let b: i32 = 0
+    let b = 0
     const p = Pair { first = tick(&b), second = tick(&b) }
     println(p.first)
     println(p.second)
 
     // Index evaluated after the indexed value; xs[1] is 20.
-    let c: usize = 0
+    let c = 0
     let xs: [i32; 3] = [10, 20, 30]
     println(xs[tick_usize(&c)])
     return 0

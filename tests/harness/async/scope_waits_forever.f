@@ -12,7 +12,7 @@ import std.task
 pub fn main() i32 {
     let ch: Channel(i32) = channel()
     concurrent {
-        let _r: Result(i32, RecvError) = ch.recv().await()
+        let _r = ch.recv().await()
     }
     ch.deinit()
     return 0

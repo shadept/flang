@@ -17,11 +17,11 @@ type Carrier = enum {
     Empty
 }
 
-const TABLE: i64[] = [1i64, 2, 3, 4]
+const TABLE: i64[] = [1, 2, 3, 4]
 
 fn dirty() i64 {
     let junk = [7i64; 64]
-    let t: i64 = 0
+    let t = 0
     for i in 0..64 {
         t = t + junk[i]
     }
@@ -59,7 +59,7 @@ fn arm(n: i32, keep: i64[]) i64[] {
 
 fn refilled(full: i64[]) i64[] {
     let xs = full
-    xs = [4i64, 5]
+    xs = [4, 5]
     return xs
 }
 
@@ -70,7 +70,7 @@ fn payload_len(c: Carrier) usize {
     }
 }
 
-fn defaulted(xs: i64[] = [1i64, 2, 3]) usize {
+fn defaulted(xs: i64[] = [1, 2, 3]) usize {
     return xs.len
 }
 
@@ -102,7 +102,7 @@ pub fn main() i32 {
     let backing = [1i64, 2, 3]
     const full: i64[] = backing
 
-    let failed: i32 = 0
+    let failed = 0
     failed = first(failed, check(in_literal(dirty()).xs.len, 0, 1))
 
     const d = dirty()
@@ -123,34 +123,34 @@ pub fn main() i32 {
     failed = first(failed, check(refilled(full).len, 2, 7))
 
     const _d7 = dirty()
-    failed = first(failed, check(payload_len(Carrier.Full([1i64, 2])), 2, 8))
+    failed = first(failed, check(payload_len(Carrier.Full([1, 2])), 2, 8))
 
     const _d8 = dirty()
-    const some: i64[]? = Some([1i64, 2, 3])
+    const some: i64[]? = Some([1, 2, 3])
     failed = first(failed, check(some.unwrap().len, 3, 9))
 
     const _d9 = dirty()
-    const pair: (i64[], i32) = ([1i64, 2], 3)
+    const pair: (i64[], i32) = ([1, 2], 3)
     failed = first(failed, check(pair.0.len, 2, 10))
 
     failed = first(failed, check(TABLE.len, 4, 11))
 
     const _d10 = dirty()
     const absent: i64[]? = null
-    const fallback: i64[] = absent ?? [1i64, 2]
+    const fallback: i64[] = absent ?? [1, 2]
     failed = first(failed, check(fallback.len, 2, 12))
 
     const _d11 = dirty()
     failed = first(failed, check(defaulted(), 3, 13))
 
     const _d12 = dirty()
-    const rows: [i64[]; 2] = [[1i64, 2], [3i64]]
+    const rows: [i64[]; 2] = [[1, 2], [3]]
     failed = first(failed, check(rows[1].len, 1, 14))
 
     failed = first(failed, check(produced_len({ => [] }), 0, 15))
 
     // An array decays where a slice is wanted, by value, by reference and at a binding.
-    let typed: [i64; 3] = [7i64, 8, 9]
+    let typed: [i64; 3] = [7, 8, 9]
     const _d13 = dirty()
     failed = first(failed, check(count(typed), 3, 16))
     const _d14 = dirty()
@@ -162,7 +162,7 @@ pub fn main() i32 {
     // A bare literal read in place is a slice of its storage.
     failed = first(failed, check([4i64, 5, 6][1] as usize, 5, 19))
     failed = first(failed, check([4i64, 5, 6].len, 3, 20))
-    let total: i64 = 0
+    let total = 0
     for x in [4i64, 5, 6] {
         total = total + x
     }

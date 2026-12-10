@@ -20,6 +20,6 @@ pub fn getFourth(m: &Mixed) i32 {
 }
 
 pub fn main() i32 {
-    let m: Mixed = Mixed { a = 1, b = 2, c = 77, d = 100 }
+    let m = Mixed { a = 1, b = 2, c = 77, d = 100 }
     return getThird(&m)
 }

@@ -14,7 +14,7 @@ fn unwrap_or(opt: Maybe($T), default_val: T) T where T: copyable {
 }
 
 pub fn main() i32 {
-    let a: Maybe(i32) = Maybe.Just(42)
+    let a = Maybe.Just(42)
     let b: Maybe(i32) = Maybe.Nothing
     return unwrap_or(a, 0)
 }

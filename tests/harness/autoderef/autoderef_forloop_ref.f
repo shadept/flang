@@ -17,7 +17,7 @@ pub fn main() i32 {
     list.push(&b)
     list.push(&c)
 
-    let sum: i32 = 0
+    let sum = 0
     for node in list {
         // node is &&Node, should auto-deref to access value
         sum = sum + node.value

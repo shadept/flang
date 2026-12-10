@@ -8,7 +8,7 @@ import std.option
 pub fn main() i32 {
     // Test with null option - should return fallback
     let a: i32? = null
-    let fallback: i32 = 42
-    let result1: i32 = a ?? fallback
+    let fallback = 42
+    let result1 = a ?? fallback
     return result1
 }

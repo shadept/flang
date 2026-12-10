@@ -35,7 +35,7 @@ fn bag(released: &i32, n: i32) Bag {
 }
 
 pub fn main() i32 {
-    let released: i32 = 0
+    let released = 0
     let seen: i32 = 0
     for _x in bag(&released, 3) {
         seen = seen + 1

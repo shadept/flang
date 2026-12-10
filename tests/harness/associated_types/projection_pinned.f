@@ -23,7 +23,7 @@ type Iter = contract {
 
 // `Item = i32` pins the element type: the body adds without knowing `I`.
 fn total(it: move $I) i32 where I: Iter(Item = i32) {
-    let sum: i32 = 0
+    let sum = 0
     loop {
         const x = it.next()
         if x.is_none() {

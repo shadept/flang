@@ -8,5 +8,5 @@ type Holder = struct {
 }
 
 pub fn main() i32 {
-    return 0i32
+    return 0
 }

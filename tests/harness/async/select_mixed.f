@@ -17,7 +17,7 @@ type Event = enum {
 
 fn wait_then(rounds: i32, v: i32) i32 {
     for _i in 0..rounds {
-        let _y: Result((), Cancelled) = yield_now()
+        let _y = yield_now()
     }
     return v
 }
@@ -45,15 +45,15 @@ fn code(e: Event) i32 {
 }
 
 pub fn main() i32 {
-    let data: Channel(i32) = channel(1)
-    let out: Channel(i32) = channel()
-    const total: i32 = concurrent {
-        const worker: Task(i32) = scope.spawn { wait_then(3, 7) }
-        let _seed: Result((), TrySendError(i32)) = data.try_send(5)
-        const first: i32 = code(next_event(&data, &out, &worker))
-        const second: i32 = code(next_event(&data, &out, &worker))
+    let data = channel(1)
+    let out = channel()
+    const total = concurrent {
+        const worker = scope.spawn { wait_then(3, 7) }
+        let _seed = data.try_send(5)
+        const first = code(next_event(&data, &out, &worker))
+        const second = code(next_event(&data, &out, &worker))
         data.close()
-        const third: i32 = code(next_event(&data, &out, &worker))
+        const third = code(next_event(&data, &out, &worker))
         first + second + third + worker.await().unwrap()
     }
     data.deinit()

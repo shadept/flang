@@ -18,16 +18,16 @@ fn twenty() i32 {
 }
 
 pub fn main() i32 {
-    const sum: i32 = concurrent {
-        const a: Task(i32) = scope.spawn { add(1, 2) }
-        const b: Task(i32) = scope.spawn { add(3, 4) }
+    const sum = concurrent {
+        const a = scope.spawn { add(1, 2) }
+        const b = scope.spawn { add(3, 4) }
         a.await().unwrap() + b.await().unwrap()
     }
     if sum != 10 {
         return 1
     }
 
-    let seen: i32 = 0
+    let seen = 0
     context(tag = 7) {
         seen = concurrent {
             scope
@@ -40,10 +40,8 @@ pub fn main() i32 {
         return 2
     }
 
-    const nested: i32 = concurrent {
-        const outer: Task(
-            i32,
-        ) = scope.spawn { concurrent { scope.spawn { twenty() }.await().unwrap() + 1 } }
+    const nested = concurrent {
+        const outer = scope.spawn { concurrent { scope.spawn { twenty() }.await().unwrap() + 1 } }
         outer.await().unwrap()
     }
     if nested != 21 {
@@ -51,7 +49,7 @@ pub fn main() i32 {
     }
 
     let hits: i32 = 0
-    const joined: i32 = concurrent {
+    const joined = concurrent {
         scope.launch { hits = hits + 1 }
         scope.launch { hits = hits + 10 }
         scope.join()
@@ -62,12 +60,12 @@ pub fn main() i32 {
     }
 
     let ran: i32 = 0
-    const lazy: i32 = concurrent(Start.Lazy) {
-        const t: Task(i32) = scope.spawn {
+    const lazy = concurrent(Start.Lazy) {
+        const t = scope.spawn {
             ran = ran + 1
             5
         }
-        const before: i32 = ran
+        const before = ran
         before * 100 + t.await().unwrap()
     }
     if lazy != 5 or ran != 1 {

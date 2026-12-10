@@ -71,10 +71,10 @@ pub fn main() i32 {
     let c2 = Counter { n = 30, limit = 40 }
     const s = step(&c2) match {
         Got(x) => x
-        Done => 0i64
+        Done => 0
     }
     if !size_ok {
         return 1
     }
-    return (a + b + c + d + s + 4i64) as i32
+    return (a + b + c + d + s + 4) as i32
 }

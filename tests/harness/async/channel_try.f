@@ -27,7 +27,7 @@ fn recv_result(r: Result(i32, TryRecvError)) i32 {
 }
 
 pub fn main() i32 {
-    let rendezvous: Channel(i32) = channel()
+    let rendezvous = channel()
     if send_result(rendezvous.try_send(5)) != 105 {
         return 1
     }
@@ -36,7 +36,7 @@ pub fn main() i32 {
     }
     rendezvous.deinit()
 
-    let buffered: Channel(i32) = channel(2)
+    let buffered = channel(2)
     if send_result(buffered.try_send(1)) != 0 or send_result(buffered.try_send(2)) != 0 {
         return 3
     }

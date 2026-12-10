@@ -4,7 +4,7 @@
 
 // Rule 5 holds in a function type and on a lambda parameter as on a declaration.
 pub fn main() i32 {
-    let n: i32 = 3
+    let n = 3
     let f: fn(move &i32) i32 = { v: move &i32 => v.* }
     return f(&n)
 }

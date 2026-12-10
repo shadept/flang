@@ -20,7 +20,7 @@ fn first_nonzero_doubled(xs: i32[]) (i32, i32)? {
 }
 
 pub fn main() i32 {
-    let xs: i32[] = [0, 0, 7, 1]
+    let xs = [0, 0, 7, 1]
     let r = first_nonzero_doubled(xs)
     let p = r match {
         Some(t) => t,
@@ -29,7 +29,7 @@ pub fn main() i32 {
     if p.0 != 7 { return 2 }
     if p.1 != 14 { return 3 }
 
-    let zeros: i32[] = [0, 0, 0]
+    let zeros = [0, 0, 0]
     let none_r = first_nonzero_doubled(zeros)
     if none_r.is_some() { return 4 }
 

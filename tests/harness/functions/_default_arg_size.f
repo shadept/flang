@@ -5,7 +5,7 @@ import _default_arg_kind
 
 pub fn size(kind: Kind = Kind.Large) i32 {
     return kind match {
-        Small => 1i32
-        Large => 2i32
+        Small => 1
+        Large => 2
     }
 }

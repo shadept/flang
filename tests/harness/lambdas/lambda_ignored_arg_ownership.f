@@ -13,8 +13,8 @@ fn call_with(s: move OwnedString, f: $F) i32 where F: fn(move OwnedString) i32 {
 }
 
 pub fn main() i32 {
-    const a: i32 = call_with(from_view("a")) { 0 } // warning[W2006]: `it` is never released
-    const b: i32 = call_with(from_view("b")) { it => 0 } // warning[W2006]: `it` is never released
-    const c: i32 = call_with(from_view("c")) { _ => 0 } // warning[W2006]: `_` is never released
+    const a = call_with(from_view("a")) { 0 } // warning[W2006]: `it` is never released
+    const b = call_with(from_view("b")) { it => 0 } // warning[W2006]: `it` is never released
+    const c = call_with(from_view("c")) { _ => 0 } // warning[W2006]: `_` is never released
     return a + b + c
 }

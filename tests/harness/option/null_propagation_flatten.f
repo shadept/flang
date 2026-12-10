@@ -29,7 +29,7 @@ pub fn main() i32 {
     let pass = true
 
     let m_some = Middle { inner = Some(Inner { name = "alice" }) }
-    let m_none: Middle = Middle { inner = null }
+    let m_none = Middle { inner = null }
 
     if read_inner(Some(m_some)) != "alice" {
         println("FAIL: outer Some, inner Some")

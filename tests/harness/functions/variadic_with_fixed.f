@@ -2,7 +2,7 @@
 //! EXIT: 30
 
 fn sum_with_base(base: i32, ..nums: i32) i32 {
-    let total: i32 = base
+    let total = base
     for n in nums {
         total = total + n
     }

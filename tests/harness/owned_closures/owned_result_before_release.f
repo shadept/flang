@@ -3,15 +3,15 @@
 
 // An owned closure's result that borrows its frame is usable until the release.
 fn run(body: move $F) i32 where F: owned fn() fn() i32 {
-    const g: fn() i32 = body()
-    const r: i32 = g()
+    const g = body()
+    const r = g()
     body.deinit()
     return r
 }
 
 pub fn main() i32 {
     return run {
-        let n: i32 = 9i32
+        let n = 9
         const k: fn() i32 = { => n }
         k
     }

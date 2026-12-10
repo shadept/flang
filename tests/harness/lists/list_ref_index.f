@@ -9,11 +9,11 @@ fn inc(n: &i32) {
 }
 
 pub fn main() i32 {
-    let xs: List(i32) = list(4)
+    let xs = list(4)
     defer xs.deinit()
-    xs.push(1i32)
-    xs.push(2i32)
-    xs.push(3i32)
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
 
     // `&xs[i]` uses op_index_ref to return &T directly.
     inc(&xs[1])

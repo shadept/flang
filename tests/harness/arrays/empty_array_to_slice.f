@@ -9,7 +9,7 @@
 // an undeclared symbol.
 
 fn count(xs: i32[]) usize {
-    let total: usize = 0
+    let total = 0
     for x in xs { total = total + 1 }
     return total
 }

@@ -15,10 +15,10 @@ fn make(val: u32, f: fn(u32) $T) T {
 }
 
 pub fn main() i32 {
-    const a: Handler = make(5){Handler{fd=it}}
+    const a = make(5){Handler{fd=it}}
     let h: Handler = make(7){.{fd=it}}
-    const b: Handler = make(10u32) { x: u32 => Handler { fd = x * 3 } }
-    const c: Handler = make(1){Handler{fd=make(it){it+1}}}
+    const b = make(10) { x => Handler { fd = x * 3 } }
+    const c = make(1){Handler{fd=make(it){it+1}}}
     if (make(3){Handler{fd=it}}.fd == 3) {
         return (a.fd + h.fd + b.fd + c.fd - 2) as i32
     }

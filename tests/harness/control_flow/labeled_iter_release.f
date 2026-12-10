@@ -35,7 +35,7 @@ fn bag(released: &i32, n: i32) Bag {
 }
 
 pub fn main() i32 {
-    let inner: i32 = 0
+    let inner = 0
     outer: for i in 0..3 as i32 {
         for _x in bag(&inner, 3) {
             if i == 2 {
@@ -44,7 +44,7 @@ pub fn main() i32 {
             continue outer
         }
     }
-    let outer_released: i32 = 0
+    let outer_released = 0
     let rounds: i32 = 0
     rounds: for _y in bag(&outer_released, 2) {
         rounds = rounds + 1

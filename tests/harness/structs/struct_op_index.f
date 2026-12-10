@@ -19,7 +19,7 @@ pub fn op_index(v: &MyVec, index: i32) i32 {
 
 pub fn main() i32 {
     let v: MyVec = .{ a = 10, b = 32, c = 99 }
-    let a: i32 = v[0]
-    let b: i32 = v[1]
+    let a = v[0]
+    let b = v[1]
     return a + b
 }

@@ -11,6 +11,6 @@
 
 pub fn main() i32 {
     let cs: [#foreign fn(i32) i32; 2] = [abs, negate]
-    const p: &#foreign fn(i32) i32 = &cs[1]
-    return cs[0](-3i32) + p.*(3i32)
+    const p = &cs[1]
+    return cs[0](-3) + p.*(3)
 }

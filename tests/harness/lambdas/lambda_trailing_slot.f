@@ -21,10 +21,10 @@ fn both(f: fn() i32, g: fn() i32 = zero) i32 {
 }
 
 pub fn main() i32 {
-    const a: i32 = stepped(1) { x: i32 => x * 2 }
-    const b: i32 = scaled(3) { x: i32 => x + 1 }
-    const c: i32 = scaled(x = 2) { x: i32 => x }
-    const d: i32 = 1.scaled { x: i32 => x }
-    const e: i32 = both({ => 1 }) { => 2 }
+    const a = stepped(1) { it * 2 }
+    const b = scaled(3) { it + 1 }
+    const c = scaled(x = 2) { it }
+    const d = 1.scaled { x => x }
+    const e = both({ => 1 }) { => 2 }
     return a + b + c + d + e + 12
 }

@@ -7,7 +7,7 @@ fn identity(x: &$T) T where T: copyable {
 }
 
 pub fn main() i32 {
-    let n: i32 = 42
+    let n = 42
     // UFCS with generic function: n.identity() -> identity(&n)
     return n.identity()
 }

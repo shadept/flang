@@ -22,7 +22,7 @@ fn note(tag: String) {
 
 fn returns() i32 {
     defer note("out")
-    context(level = 3i32) {
+    context(level = 3) {
         defer note("in")
         return context.level
     }
@@ -38,7 +38,7 @@ fn half(x: i32) i32? {
 
 fn tries() i32? {
     defer note("out")
-    const v: i32 = context(level = 1i32) {
+    const v = context(level = 1) {
         defer note("in")
         half(3)?
     }
@@ -46,10 +46,10 @@ fn tries() i32? {
 }
 
 fn breaks() i32 {
-    let n: i32 = 0
+    let n = 0
     loop {
         defer note("out")
-        context(level = 2i32) {
+        context(level = 2) {
             defer note("in")
             n = context.level
             break

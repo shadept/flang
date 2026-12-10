@@ -4,6 +4,6 @@
 
 pub fn main() i32 {
     const val: i32 = 1
-    const val: i32 = 2
+    const val = 2
     return val - 2
 }

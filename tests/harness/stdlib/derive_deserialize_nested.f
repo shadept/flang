@@ -30,10 +30,10 @@ pub fn main() i32 {
     let dec = json_decoder(mr.reader(), json_options(KeyCase.Camel))
     defer dec.deinit()
     const got: Outer = deserialize(&dec.decoder())
-    if got.count != 2i32 {
+    if got.count != 2 {
         return 1
     }
-    if got.at.start_line != 9u32 {
+    if got.at.start_line != 9 {
         return 2
     }
     return 0

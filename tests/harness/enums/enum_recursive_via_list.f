@@ -23,7 +23,7 @@ fn eval(expr: &Expr) i32 {
 }
 
 pub fn main() i32 {
-    let args: List(Expr) = list(2)
+    let args = list(2)
     args.push(Expr.Num(1))
     args.push(Expr.Num(2))
     args.push(Expr.Num(3))

@@ -14,12 +14,12 @@ pub fn main() i32 {
     let f = 0xff_ffu32
 
     // Verify values
-    if (a != 1000000i32) { return 1 }
-    if (b != 1234i32) { return 2 }
-    if (c != 65535i32) { return 3 }
-    if (d != 3735928559u64) { return 4 }
-    if (e != 1000i32) { return 5 }
-    if (f != 65535u32) { return 6 }
+    if (a != 1000000) { return 1 }
+    if (b != 1234) { return 2 }
+    if (c != 65535) { return 3 }
+    if (d != 3735928559) { return 4 }
+    if (e != 1000) { return 5 }
+    if (f != 65535) { return 6 }
 
     return 0
 }

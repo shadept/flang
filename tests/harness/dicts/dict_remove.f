@@ -12,8 +12,8 @@ pub fn main() i32 {
     dict.set(3, 30)
 
     // Remove key 2
-    let removed: i32? = dict.remove(2)
-    let rv: i32 = unwrap_or(removed, 0)
+    let removed = dict.remove(2)
+    let rv = unwrap_or(removed, 0)
     if (rv != 20) {
         return 1
     }
@@ -24,20 +24,20 @@ pub fn main() i32 {
     }
 
     // Verify len decreased
-    let len1: usize = dict.len()
+    let len1 = dict.len()
     if (len1 != 2) {
         return 3
     }
 
     // Verify other keys still work
-    let v1: i32? = dict.get(1)
-    let val1: i32 = unwrap_or(v1, 0)
+    let v1 = dict.get(1)
+    let val1 = unwrap_or(v1, 0)
     if (val1 != 10) {
         return 4
     }
 
     // Remove non-existent key returns null
-    let removed2: i32? = dict.remove(99)
+    let removed2 = dict.remove(99)
     if (removed2.is_some()) {
         return 5
     }

@@ -4,7 +4,7 @@
 // #if conditions follow FLang expression semantics: or / and / ! / parens.
 
 pub fn main() i32 {
-    let result: i32 = 1
+    let result = 1
 
     // One of these is true on every supported platform
     #if platform.os == "macos" or platform.os == "linux" or platform.os == "windows" {

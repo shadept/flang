@@ -6,7 +6,7 @@ import core.string
 import std.io.print
 
 pub fn main() i32 {
-    let lit: String = "hello"
+    let lit = "hello"
     let s = from_c_string(lit.ptr)
     println(s)
     return s.len as i32

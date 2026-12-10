@@ -7,7 +7,7 @@
 import std.string
 
 fn consume(s: move OwnedString) usize {
-    const n: usize = s.view().len
+    const n = s.view().len
     s.deinit()
     return n
 }
@@ -17,6 +17,6 @@ fn hand_over(s: move OwnedString, f: fn(move OwnedString) usize) usize {
 }
 
 pub fn main() i32 {
-    const s: OwnedString = from_view("owned")
+    const s = from_view("owned")
     return hand_over(s, consume) as i32 - 5
 }

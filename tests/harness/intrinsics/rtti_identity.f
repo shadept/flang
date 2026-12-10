@@ -19,7 +19,7 @@ fn point_info() &TypeInfo {
 pub fn main() i32 {
     let n: u32 = 4
     let p = Point { x = 1, y = 2 }
-    let score: i32 = 0
+    let score = 0
     if type_of(n) == type_info(u32) {
         score = score + 1
     }

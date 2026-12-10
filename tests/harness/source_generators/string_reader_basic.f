@@ -9,13 +9,13 @@ import std.string
 
 pub fn main() i32 {
     // An owned copy of a string literal
-    const sv: String = "  hello world  "
+    const sv = "  hello world  "
     const owned = from_view(sv)
     defer owned.deinit()
     const text = owned.view()
 
     // find
-    const idx: usize = text.find("world") ?? 999
+    const idx = text.find("world") ?? 999
     if idx != 8 {
         return 2
     }
@@ -27,10 +27,10 @@ pub fn main() i32 {
     }
 
     // rfind
-    const sv2: String = "abcabc"
+    const sv2 = "abcabc"
     const owned2 = from_view(sv2)
     defer owned2.deinit()
-    const ri: usize = owned2.view().rfind("abc") ?? 999
+    const ri = owned2.view().rfind("abc") ?? 999
     if ri != 3 {
         return 5
     }

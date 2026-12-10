@@ -12,8 +12,8 @@ type Color = enum {
 }
 
 pub fn main() i32 {
-    let a: Color = Color.Red
-    let b: Color = Color.Green
+    let a = Color.Red
+    let b = Color.Green
     if a < b { return 1 }
     return 0
 }

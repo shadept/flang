@@ -16,9 +16,9 @@ fn set(slot: &fn(i32) i32, f: fn(i32) i32) {
 }
 
 pub fn main() i32 {
-    let hs: [fn(i32) i32; 2] = [inc, inc]
+    let hs = [inc, inc]
     set(&hs[1], dbl)
-    const g: fn(i32) i32 = hs[1]
-    const h: fn(i32) i32 = hs[0]
-    return g(5i32) + h(5i32) - 16
+    const g = hs[1]
+    const h = hs[0]
+    return g(5) + h(5) - 16
 }

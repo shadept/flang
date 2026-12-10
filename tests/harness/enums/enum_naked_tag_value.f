@@ -41,7 +41,7 @@ pub fn main() i32 {
     show(Sign.Negative as i32)
 
     // Back the other way: the tag names the variant it was taken from.
-    const round: Sign = 1i32 as Sign
+    const round = 1i32 as Sign
     const tag: i32 = round match {
         Negative => -1
         Zero => 0

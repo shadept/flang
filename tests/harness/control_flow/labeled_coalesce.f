@@ -10,11 +10,11 @@ fn half(x: i32) i32? {
 }
 
 pub fn main() i32 {
-    let total: i32 = 0
+    let total = 0
     let visits: i32 = 0
-    outer: for i in 0..4 as i32 {
-        for j in 0..4 as i32 {
-            const v: i32 = half(i + j) ?? continue outer
+    outer: for i in 0..4 {
+        for j in 0..4 {
+            const v = half(i + j) ?? continue outer
             total = total + v
             visits = visits + 1
         }
@@ -22,10 +22,10 @@ pub fn main() i32 {
     if total != 1 or visits != 2 {
         return 1
     }
-    let k: i32 = 0
+    let k = 0
     drain: loop {
         while k < 100 {
-            const v: i32 = half(k) ?? break drain
+            const v = half(k) ?? break drain
             k = k + 1 + v * 0
         }
     }

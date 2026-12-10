@@ -34,7 +34,7 @@ type Iterable(T) = contract {
 }
 
 fn count(xs: &$C) i32 where C: Iterable($T) {
-    let n: i32 = 0
+    let n = 0
     for x in xs {
         n = n + 1
     }

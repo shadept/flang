@@ -18,8 +18,8 @@ type Color = enum {
 }
 
 pub fn main() i32 {
-    let k: Color = Color.Green
-    let m: Color = Color.Red
+    let k = Color.Green
+    let m = Color.Red
 
     if k == Color.Green {
         println("k==Green")

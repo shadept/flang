@@ -12,7 +12,7 @@ fn steal(l: &List(i32)) {
 }
 
 pub fn main() i32 {
-    let l: List(i32) = list(2)
+    let l = list(2)
     steal(&l)
     return 0
 }

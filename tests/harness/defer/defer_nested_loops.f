@@ -28,25 +28,25 @@ fn emit(tag: String) {
 pub fn main() i32 {
     defer emit("function-defer")
 
-    for i in 0usize..2usize {
+    for i in 0..2usize {
         defer emit("outer-body")
 
-        for j in 0usize..5usize {
+        for j in 0..5usize {
             defer emit("inner-defer")
-            if i == 0usize and j == 0usize {
+            if i == 0 and j == 0 {
                 emit("i=0 j=0")
             }
-            else if i == 0usize and j == 1usize {
+            else if i == 0 and j == 1 {
                 emit("i=0 j=1")
             }
-            else if i == 1usize and j == 0usize {
+            else if i == 1 and j == 0 {
                 emit("i=1 j=0")
             }
-            else if i == 1usize and j == 1usize {
+            else if i == 1 and j == 1 {
                 emit("i=1 j=1")
             }
 
-            if j == 1usize {
+            if j == 1 {
                 emit("inner-break")
                 break
             }

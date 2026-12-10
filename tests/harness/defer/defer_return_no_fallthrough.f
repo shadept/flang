@@ -30,7 +30,7 @@ fn run(poisoned_out: &i32) i32 {
 }
 
 pub fn main() i32 {
-    let poisoned: i32 = 0
+    let poisoned = 0
     const rc = run(&poisoned)
     return rc + poisoned
 }

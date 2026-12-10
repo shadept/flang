@@ -8,7 +8,7 @@
 // defer x = x + 1  (executes first, x becomes 0 + 1 = 1)
 
 pub fn main() i32 {
-    let x: i32 = 0
+    let x = 0
 
     {
         defer x = x + 1

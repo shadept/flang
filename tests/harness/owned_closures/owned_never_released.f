@@ -8,5 +8,5 @@ fn run(body: move $F) i32 where F: owned fn() i32 {
 }
 
 pub fn main() i32 {
-    return run { 3i32 }
+    return run { 3 }
 }

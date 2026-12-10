@@ -16,7 +16,7 @@ fn close(h: move FileHandle) i32 {
 // A match arm's pattern binding is declared where the arm matches, so it is a
 // new binding on every iteration and the back edge carries no move into it.
 pub fn main() i32 {
-    let total: i32 = 0
+    let total = 0
     let i: i32 = 0
     while i < 2 {
         let f = Some(open(3)) match {

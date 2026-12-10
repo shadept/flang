@@ -34,15 +34,15 @@ fn first(self: i32, #it(n) f: fn(i32) i32, extra: i32 = 0) i32 {
 }
 
 pub fn main() i32 {
-    const it: i32 = 1
-    const a: i32 = with_acc {
+    const it = 1
+    const a = with_acc {
         acc.add(it)
         each(3) { acc.add(it) }
     }
-    const b: i32 = bounded(4) { v * 2 }
-    const c: i32 = bounded(x = 5, f = { v + it })
+    const b = bounded(4) { v * 2 }
+    const c = bounded(x = 5, f = { v + it })
     const seven: i32 = 7
-    const d: i32 = seven.first { n * 2 }
-    const e: i32 = bounded(6) { x => x - 6 }
+    const d = seven.first { n * 2 }
+    const e = bounded(6) { x => x - 6 }
     return a + b + c + d + e + 10
 }

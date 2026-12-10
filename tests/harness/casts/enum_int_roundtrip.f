@@ -23,7 +23,7 @@ fn name(c: Color) String {
 }
 
 pub fn main() i32 {
-    const g: Color = 1i32 as Color
+    const g = 1i32 as Color
     const tag = g as i32
     print(tag)
     print(" ")

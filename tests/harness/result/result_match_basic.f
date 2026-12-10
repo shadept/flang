@@ -4,7 +4,7 @@
 import std.result
 
 pub fn main() i32 {
-    let ok_result: Result(i32, i32) = Result.Ok(10)
+    let ok_result = Result.Ok(10)
     let err_result: Result(i32, i32) = Result.Err(5)
 
     // Match on Ok

@@ -2,7 +2,7 @@
 //! EXIT: 0
 
 pub fn main() i32 {
-    let sum: i32 = 0
+    let sum = 0
     for i in 5..5 as i32 {  // Empty range (start == end)
         sum = sum + i
     }

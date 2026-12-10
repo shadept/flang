@@ -13,10 +13,10 @@ fn grow(o: &Option(List(i32))) {
 }
 
 pub fn main() i32 {
-    let xs: List(i32) = list(1)
+    let xs = list(1)
     xs.push(1)
     xs.push(2)
-    let o: List(i32)? = Some(move xs)
+    let o = Some(move xs)
     grow(&o)
     const n = o match {
         Some(v) => v.len as i32

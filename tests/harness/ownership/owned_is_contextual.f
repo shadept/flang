@@ -15,7 +15,7 @@ type Mixed = struct {
 }
 
 pub fn main() i32 {
-    let h = Handle { fd = 3i32 }
-    let m = Mixed { owned = 1i32, tag = 3i32 }
+    let h = Handle { fd = 3 }
+    let m = Mixed { owned = 1, tag = 3 }
     return h.fd + m.owned + m.tag
 }

@@ -7,7 +7,7 @@
 type Plain = struct { x: i32 }
 
 pub fn main() i32 {
-    let p: Plain = Plain { x = 1 }
+    let p = Plain { x = 1 }
     let q: Plain = p ?? Plain { x = 2 }
     return q.x
 }

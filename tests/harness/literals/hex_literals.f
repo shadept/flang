@@ -11,11 +11,11 @@ pub fn main() i32 {
     let e = 0xDEADi32
 
     // Verify values
-    if (a != 255i32) { return 1 }
-    if (b != 255i32) { return 2 }
-    if (c != 16i32) { return 3 }
-    if (d != 255u8) { return 4 }
-    if (e != 57005i32) { return 5 }
+    if (a != 255) { return 1 }
+    if (b != 255) { return 2 }
+    if (c != 16) { return 3 }
+    if (d != 255) { return 4 }
+    if (e != 57005) { return 5 }
 
     return 0
 }

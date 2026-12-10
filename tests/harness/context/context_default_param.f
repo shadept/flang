@@ -11,7 +11,7 @@ fn read(x: i32 = context.level) i32 {
 context level: i32 = 7
 
 pub fn main() i32 {
-    const a: i32 = read()
-    const b: i32 = context(level = 30i32) { read() }
+    const a = read()
+    const b = context(level = 30) { read() }
     return a + b
 }

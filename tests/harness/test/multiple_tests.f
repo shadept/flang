@@ -9,15 +9,15 @@ test "test one" {
 
 test "test two" {
     let a: i32 = 42
-    let b: i32 = 42
+    let b = 42
     assert_eq(a, b, "42 should equal 42")
 }
 
 test "test three" {
     let x: i32 = 10
-    let y: i32 = 5
-    let sum: i32 = x + y
-    let expected: i32 = 15
+    let y = 5
+    let sum = x + y
+    let expected = 15
     assert_eq(sum, expected, "10 + 5 should equal 15")
 }
 

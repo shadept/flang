@@ -4,14 +4,14 @@
 // A closure inside a closure reaches a name from further out: the inner env takes the outer env's
 // reference.
 pub fn main() i32 {
-    let xa: [i32; 2] = [1, 2]
-    let ya: [i32; 3] = [1, 2, 4]
+    let xa = [1, 2]
+    let ya = [1, 2, 4]
     let xs: i32[] = xa
     let ys: i32[] = ya
     let total = 0
-    xs.each { x: i32 =>
-        ys.each { y: i32 =>
-            total = total + x * y
+    xs.each { x =>
+        ys.each {
+            total = total + x * it
         }
     }
     return total

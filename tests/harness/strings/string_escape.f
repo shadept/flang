@@ -7,7 +7,7 @@ import core.string
 import std.io.print
 
 pub fn main() i32 {
-    let s: String = "hello\nworld"
+    let s = "hello\nworld"
     println(s)
     return s.len as i32
 }

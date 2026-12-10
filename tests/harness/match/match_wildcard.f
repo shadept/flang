@@ -9,8 +9,8 @@ type Point = enum {
 }
 
 pub fn main() i32 {
-    let p1: Point = Point.Coordinate(10, 20)
-    let p2: Point = Point.OnXAxis(5)
+    let p1 = Point.Coordinate(10, 20)
+    let p2 = Point.OnXAxis(5)
     
     // Use wildcard to ignore values we don't care about
     let r1 = p1 match {
@@ -20,7 +20,7 @@ pub fn main() i32 {
         Coordinate(x, _) => x
     }
     
-    let r2: i32 = p2 match {
+    let r2 = p2 match {
         OnXAxis(_) => 0,
         else => 100
     }

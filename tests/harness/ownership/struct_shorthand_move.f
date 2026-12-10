@@ -16,6 +16,6 @@ type Holder = struct {
 
 pub fn main() i32 {
     let h = open(3)
-    let p = Holder { move h, n = 0i32 }  // `h = move h`
+    let p = Holder { move h, n = 0 }  // `h = move h`
     return p.h.fd
 }

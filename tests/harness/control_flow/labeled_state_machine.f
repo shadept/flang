@@ -15,15 +15,15 @@ type State = enum {
 
 pub fn main() i32 {
     const src: String = " ab  cde f"
-    let state: State = State.Gap
-    let i: usize = 0
+    let state = State.Gap
+    let i = 0
     scan: loop {
         state match {
             Gap => {
                 if i == src.len {
                     break scan
                 }
-                const c: u8 = src[i]
+                const c = src[i]
                 i = i + 1
                 if c != b' ' {
                     state = State.Word(i - 1)

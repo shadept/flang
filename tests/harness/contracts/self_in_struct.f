@@ -22,8 +22,8 @@ fn eval(e: &Expr) i32 {
 }
 
 pub fn main() i32 {
-    const tail = Node(i32) { value = 2i32, next = null }
-    const head = Node(i32) { value = 1i32, next = Some(&tail) }
+    const tail = Node(i32) { value = 2, next = null }
+    const head = Node(i32) { value = 1, next = Some(&tail) }
     const one = Expr.Lit(1)
     const two = Expr.Lit(2)
     const sum = Expr.Add(&one, &two)

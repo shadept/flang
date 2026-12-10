@@ -18,14 +18,14 @@ pub fn main() i32 {
     {
         let d: Dict(OwnedString, u8) = dict()
         defer d.deinit()
-        d.set(from_view("alpha"), 1u8)
-        d.set(from_view("beta"), 2u8)
-        d.set(from_view("gamma"), 3u8)
-        d.set(from_view("delta"), 4u8)
-        d.set(from_view("epsilon"), 5u8)
-        d.set(from_view("zeta"), 6u8)
-        d.set(from_view("eta"), 7u8)
-        d.set(from_view("theta"), 8u8)
+        d.set(from_view("alpha"), 1)
+        d.set(from_view("beta"), 2)
+        d.set(from_view("gamma"), 3)
+        d.set(from_view("delta"), 4)
+        d.set(from_view("epsilon"), 5)
+        d.set(from_view("zeta"), 6)
+        d.set(from_view("eta"), 7)
+        d.set(from_view("theta"), 8)
         if d.len() != 8 {
             return 1
         }
@@ -33,7 +33,7 @@ pub fn main() i32 {
         if v.is_none() {
             return 2
         }
-        if v.unwrap() != 5u8 {
+        if v.unwrap() != 5 {
             return 3
         }
     }
@@ -42,17 +42,17 @@ pub fn main() i32 {
     {
         let d: Dict(usize, u8) = dict()
         defer d.deinit()
-        for i in 0..16usize {
+        for i in 0..16 {
             d.set(i, (i + 1) as u8)
         }
         if d.len() != 16 {
             return 4
         }
-        const v = d.get(7usize)
+        const v = d.get(7)
         if v.is_none() {
             return 5
         }
-        if v.unwrap() != 8u8 {
+        if v.unwrap() != 8 {
             return 6
         }
     }
@@ -62,12 +62,12 @@ pub fn main() i32 {
     {
         let d: Dict(u32, u32) = dict()
         defer d.deinit()
-        d.set(1u32, 100u32)
-        d.set(2u32, 200u32)
+        d.set(1, 100)
+        d.set(2, 200)
         if d.len() != 2 {
             return 7
         }
-        if d.get(2u32).unwrap() != 200u32 {
+        if d.get(2).unwrap() != 200 {
             return 8
         }
     }
@@ -77,13 +77,13 @@ pub fn main() i32 {
     {
         let d: Dict(u32, u64) = dict()
         defer d.deinit()
-        for i in 0..20u32 {
-            d.set(i, (i as u64) * 1000u64 + 1u64)
+        for i in 0..20 {
+            d.set(i, (i as u64) * 1000 + 1)
         }
         if d.len() != 20 {
             return 9
         }
-        if d.get(13u32).unwrap() != 13001u64 {
+        if d.get(13).unwrap() != 13001 {
             return 10
         }
     }
@@ -94,18 +94,18 @@ pub fn main() i32 {
     {
         let d: Dict(u32, OwnedString) = dict()
         defer d.deinit()
-        d.set(1u32, from_view("one"))
-        d.set(2u32, from_view("two"))
-        d.set(3u32, from_view("three"))
-        d.set(4u32, from_view("four"))
-        d.set(5u32, from_view("five"))
-        d.set(6u32, from_view("six"))
-        d.set(7u32, from_view("seven"))
-        d.set(8u32, from_view("eight"))
+        d.set(1, from_view("one"))
+        d.set(2, from_view("two"))
+        d.set(3, from_view("three"))
+        d.set(4, from_view("four"))
+        d.set(5, from_view("five"))
+        d.set(6, from_view("six"))
+        d.set(7, from_view("seven"))
+        d.set(8, from_view("eight"))
         if d.len() != 8 {
             return 11
         }
-        const v = d.get_ref(5u32)
+        const v = d.get_ref(5)
         if v.is_none() {
             return 12
         }

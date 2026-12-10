@@ -21,16 +21,16 @@ fn add(self: i32, f: fn(i32) i32) i32 {
 }
 
 pub fn main() i32 {
-    const bias: i32 = 1
-    const a: i32 = run { 2 }
-    const b: i32 = twice(3) { x: i32 => x + bias }
-    const c: i32 = 10
-        .add { x: i32 => x * 2 }
-        .add { x: i32 => x - 5 }
-    const k = Counter { on_tick = { x: i32 => x + 2 } }
-    const d: i32 = k.on_tick(0)
-    const e: i32 = twice(1) { x: i32 =>
-        const y: i32 = x * 2
+    const bias = 1
+    const a = run { 2 }
+    const b = twice(3) { it + bias }
+    const c = 10
+        .add { x => x * 2 }
+        .add { x => x - 5 }
+    const k = Counter { on_tick = { x => x + 2 } }
+    const d = k.on_tick(0)
+    const e = twice(1) { x =>
+        const y = x * 2
         y
     }
     return a + b + c + d + e + 14

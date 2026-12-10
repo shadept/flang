@@ -14,12 +14,12 @@ type Month = enum {
 }
 
 pub fn main() i32 {
-    const f: Month = 2 as Month
+    const f = 2 as Month
     print(f as i32)
     print(" ")
     print((12 as Month) as i32)
     print(" ")
-    const b: u8 = 27 as u8
+    const b = 27 as u8
     println(b)
     return 0
 }

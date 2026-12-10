@@ -11,30 +11,30 @@ import std.io.print
 import std.option
 
 fn plus_one(o: i32?) i32 {
-    let v: i32 = o ?? return -1
+    let v = o ?? return -1
     return v + 1
 }
 
 fn sum_present(xs: i32?[]) i32 {
-    let total: i32 = 0
+    let total = 0
     for o in xs {
-        let v: i32 = o ?? continue
+        let v = o ?? continue
         total = total + v
     }
     return total
 }
 
 fn count_until_missing(xs: i32?[]) i32 {
-    let n: i32 = 0
+    let n = 0
     for o in xs {
-        let _v: i32 = o ?? break
+        let _v = o ?? break
         n = n + 1
     }
     return n
 }
 
 fn note(o: i32?) {
-    let _v: i32 = o ?? return
+    let _v = o ?? return
     println("done")
 }
 

@@ -13,8 +13,8 @@ pub fn op_eq(lhs: Point, rhs: Point) bool {
 }
 
 pub fn main() i32 {
-    let a: Point = Point { x = 10, y = 20 }
-    let b: Point = Point { x = 99, y = 20 }
+    let a = Point { x = 10, y = 20 }
+    let b = Point { x = 99, y = 20 }
 
     // op_ne is not defined, so compiler should auto-derive it as !op_eq
     return if (a != b) { 1 } else { 0 }

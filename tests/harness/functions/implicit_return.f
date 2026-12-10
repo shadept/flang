@@ -17,8 +17,8 @@ pub fn max(a: i32, b: i32) i32 {
 }
 
 pub fn compute() i32 {
-    let x: i32 = 3
-    let y: i32 = 4
+    let x = 3
+    let y = 4
     x + y
 }
 

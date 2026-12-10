@@ -12,6 +12,6 @@ pub fn sum(p: &Point) i32 {
 }
 
 pub fn main() i32 {
-    let p: Point = Point { x = 15, y = 20 }
+    let p = Point { x = 15, y = 20 }
     return sum(&p)
 }

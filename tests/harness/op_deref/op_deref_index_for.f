@@ -60,7 +60,7 @@ pub fn main() i32 {
     let f = w.a // 1, a field read through the peel
     let v = w[1] // 2, op_index_ref(&Inner, usize) through the peel
     w[2] = 9 // the same operator as a place
-    let t = 0i64
+    let t = 0
     for x in w { // iter(&Inner) through the peel: 1 + 2 + 9
         t = t + x
     }

@@ -21,11 +21,11 @@ fn token(released: &i32) Token {
 // The scope owns each task's result: one nobody awaited is released when the scope ends, and one
 // that was awaited is released by whoever took it.
 pub fn main() i32 {
-    let released: i32 = 0
+    let released = 0
     concurrent {
-        const ignored: Task(Token) = scope.spawn { token(&released) }
+        const ignored = scope.spawn { token(&released) }
         leak(ignored)
-        const awaited: Task(Token) = scope.spawn { token(&released) }
+        const awaited = scope.spawn { token(&released) }
         awaited.await().unwrap().deinit()
     }
     return released

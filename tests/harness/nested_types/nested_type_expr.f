@@ -20,9 +20,9 @@ pub fn main() i32 {
     const k: Shape.Kind = Shape.Kind.Wide(4)
     const q: Shape.Kind = Shape.Kind.Square
     const c: Box(i32).Cell = Box(i32).Cell { v = 5 }
-    const n: usize = size_of(Shape.Size)
+    const n = size_of(Shape.Size)
     const s: Shape = Shape { size = sz, kind = k }
-    const kv: i32 = s.kind match {
+    const kv = s.kind match {
         Square => 0
         Wide(x) => x
     }

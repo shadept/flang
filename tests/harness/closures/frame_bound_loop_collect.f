@@ -8,8 +8,8 @@ import std.collections.list
 pub fn main() i32 {
     let fs: List(fn() i32) = list(4)
     defer fs.deinit()
-    for i in 0i32..3i32 {
-        const v: i32 = i * 10i32
+    for i in 0..3 {
+        const v = i * 10
         fs.push({ => v }) // error E2167
     }
     return 0

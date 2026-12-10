@@ -28,10 +28,10 @@ fn send_forty(ch: &Channel(i32)) i32 {
 }
 
 pub fn main() i32 {
-    let empty: Channel(i32) = channel()
-    let full: Channel(i32) = channel(1)
-    let received: i32 = 0
-    let sent: i32 = 0
+    let empty = channel()
+    let full = channel(1)
+    let received = 0
+    let sent = 0
     concurrent {
         let _seed = full.send(1).await()
         scope.launch { received = receive(&empty) }

@@ -13,8 +13,8 @@ fn apply2(f: fn(i32, i32) i32) i32 {
 }
 
 pub fn main() i32 {
-    const all: i32 = apply3 { _, _, _ => 7 }
-    const last: i32 = apply2 { _, y => y }
-    const typed: i32 = apply2 { x: i32, _: i32 => x }
+    const all = apply3 { _, _, _ => 7 }
+    const last = apply2 { _, y => y }
+    const typed = apply2 { x: i32, _: i32 => x }
     return all + last + typed - 37
 }

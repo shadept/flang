@@ -14,7 +14,7 @@ fn take(o: &Option(OwnedString)) OwnedString {
 }
 
 pub fn main() i32 {
-    let o: OwnedString? = Some(from_view("x"))
+    let o = Some(from_view("x"))
     let s = take(&o)
     s.deinit()
     o.deinit()

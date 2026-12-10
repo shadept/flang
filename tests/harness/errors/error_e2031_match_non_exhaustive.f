@@ -8,7 +8,7 @@ type Value = enum {
 }
 
 pub fn main() i32 {
-    let v: Value = Value.Some(5)
+    let v = Value.Some(5)
     
     // Error: Missing Error variant, no else clause
     return v match {

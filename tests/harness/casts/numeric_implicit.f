@@ -7,6 +7,6 @@ pub fn take(n: usize) usize {
 
 pub fn main() i32 {
     let b: u8 = 123
-    let x: usize = take(b) // implicit integer cast u8 -> usize
+    let x = take(b) // implicit integer cast u8 -> usize
     return x as i32
 }

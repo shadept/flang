@@ -26,7 +26,7 @@ pub fn main() i32 {
     })
     
     // Match in conditional
-    let w: i32 = if (r1 match { Ok(_) => true, Err(_) => false }) {
+    let w = if (r1 match { Ok(_) => true, Err(_) => false }) {
         10
     } else {
         0

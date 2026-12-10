@@ -17,15 +17,15 @@ fn twice(x: i32) i32 {
 }
 
 pub fn main() i32 {
-    let off: i32 = 10
-    let count: i32 = 0
-    const a: i32 = apply(1) { v: i32 => v + off }
-    const b: i32 = apply(1, { v: i32 => v + off })
-    const c: i32 = both(3, twice) { v: i32 =>
+    let off = 10
+    let count = 0
+    const a = apply(1) { it + off }
+    const b = apply(1, { it + off })
+    const c = both(3, twice) {
         count = count + 1
-        v
+        it
     }
     off = 20
-    const d: i32 = apply(1) { v: i32 => v + off }
+    const d = apply(1) { it + off }
     return a + b + c + d + count - 11
 }

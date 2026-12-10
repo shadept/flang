@@ -17,7 +17,7 @@ fn early_return(x: i32) i32 {
 
 // Test: break in match arm exits the loop
 fn loop_break() i32 {
-    let found: i32 = 0
+    let found = 0
     loop {
         found = 33
         let action = Action.Stop

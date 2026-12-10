@@ -6,7 +6,7 @@ type HandleBundle = struct {
     owned b: u32
 }
 
-let closed: i32 = 0
+let closed = 0
 
 fn close_handle(h: u32) {
     closed = closed + 1
@@ -20,7 +20,7 @@ fn deinit(self: move HandleBundle) {
 }
 
 pub fn main() i32 {
-    let hb = HandleBundle { a = 7u32, b = 8u32 }
+    let hb = HandleBundle { a = 7, b = 8 }
     hb.deinit()
     return closed + 1
 }

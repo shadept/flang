@@ -4,9 +4,9 @@
 
 // Assigning a closure to a binding of an enclosing block outlives what the closure borrows.
 pub fn main() i32 {
-    let f: fn() i32 = { => 0i32 }
+    let f: fn() i32 = { => 0 }
     if true {
-        const v: i32 = 7i32
+        const v = 7
         f = { => v } // error E2167
     }
     return f()

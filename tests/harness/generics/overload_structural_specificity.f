@@ -19,7 +19,7 @@ fn which(x: Pair($A, $B)) i32 { return 1 }
 fn which(x: $T) i32 { return 2 }
 
 pub fn main() i32 {
-    let p: Pair(i32, i32) = Pair(i32, i32) { a = 1i32, b = 2i32 }
+    let p = Pair(i32, i32) { a = 1, b = 2 }
     if which(p) != 1 {
         return 1
     }
@@ -28,10 +28,10 @@ pub fn main() i32 {
     }
 
     // Dict's methods, reached through `op_deref`.
-    let d: Dict(u32, i32) = dict()
+    let d = dict()
     defer d.deinit()
     d.set(1u32, 10i32)
-    d.set(2u32, 21i32)
+    d.set(2, 21)
     let evens = d.filter { k, v => v % 2 == 0 }
     defer evens.deinit()
     if evens.len() != 1 {

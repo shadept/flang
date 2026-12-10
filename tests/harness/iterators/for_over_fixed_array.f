@@ -6,14 +6,14 @@
 // storage pointer. Both a local and a const array, by value.
 
 pub fn main() i32 {
-    const xs = [3i32, 4i32, 5i32]
-    let sum = 0i32
+    const xs = [3, 4, 5]
+    let sum = 0
     for x in xs {
         sum = sum + x
     }
 
     const names = ["a", "bb", "ccc"]
-    let chars = 0i32
+    let chars = 0
     for n in names {
         chars = chars + n.len as i32
     }

@@ -19,7 +19,7 @@ fn pair() Pair {
 }
 
 pub fn main() i32 {
-    const v: i32 = context(scale = 10i32) { scaled(1) }
-    const p: Pair = context(scale = 5i32) { pair() }
+    const v = context(scale = 10) { scaled(1) }
+    const p = context(scale = 5) { pair() }
     return v + p.a + p.b + scaled(5)
 }

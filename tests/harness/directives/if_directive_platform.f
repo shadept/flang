@@ -5,7 +5,7 @@
 // One branch must be active on the build platform.
 
 fn get_os_name() i32 {
-    let result: i32 = 0
+    let result = 0
     #if platform.os == "macos" {
         result = 1
     } else {
@@ -15,7 +15,7 @@ fn get_os_name() i32 {
 }
 
 pub fn main() i32 {
-    const os: i32 = get_os_name()
+    const os = get_os_name()
     // os must be non-zero (one of the branches ran)
     if (os == 0) {
         return 1

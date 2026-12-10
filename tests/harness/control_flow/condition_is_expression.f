@@ -14,9 +14,9 @@ fn take(p: P) i32 {
 }
 
 pub fn main() i32 {
-    let a: i32 = 1
-    let b: i32 = 2
-    let n: i32 = 0
+    let a = 1
+    let b = 2
+    let n = 0
 
     // A leading group is grouping, not a condition wrapper: the expression
     // continues past its `)`.

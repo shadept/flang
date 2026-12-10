@@ -8,6 +8,6 @@ fn multiply_by_three(x: i32) i32 {
 }
 
 pub fn main() i32 {
-    let f: fn(i32) i32 = multiply_by_three
+    let f = multiply_by_three
     return f(5)
 }

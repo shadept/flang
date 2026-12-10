@@ -6,6 +6,6 @@ pub fn pick_first(a: move $T, b: $U) T {
 }
 
 pub fn main() i32 {
-    let x: i32 = pick_first(7, true)
+    let x = pick_first(7, true)
     return x
 }

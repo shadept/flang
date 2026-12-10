@@ -14,7 +14,7 @@ type Ring = struct {
 }
 
 fn drop_front(self: &Ring) {
-    let first: OwnedString = take_slot(&self.mem, 0)
+    let first = take_slot(&self.mem, 0)
     first.deinit()
     relocate(self.mem[1..self.len], self.mem[0..self.len - 1])
     self.len = self.len - 1
@@ -22,14 +22,14 @@ fn drop_front(self: &Ring) {
 
 pub fn main() i32 {
     const a = context.allocator
-    const block: Memory = a.alloc(3 * size_of(OwnedString), align_of(OwnedString)).unwrap()
+    const block = a.alloc(3 * size_of(OwnedString), align_of(OwnedString)).unwrap()
     let r = Ring { mem = typed(block), len = 3 }
     fill_slot(&r.mem, 0, from_view("a"))
     fill_slot(&r.mem, 1, from_view("bb"))
     fill_slot(&r.mem, 2, from_view("ccc"))
     drop_front(&r)
-    let x: OwnedString = take_slot(&r.mem, 0)
-    let y: OwnedString = take_slot(&r.mem, 1)
+    let x = take_slot(&r.mem, 0)
+    let y = take_slot(&r.mem, 1)
     const n = (x.view().len + y.view().len) as i32 - 2
     x.deinit()
     y.deinit()

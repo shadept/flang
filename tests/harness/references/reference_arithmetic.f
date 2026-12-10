@@ -6,7 +6,7 @@ pub fn addValues(a: &i32, b: &i32) i32 {
 }
 
 pub fn main() i32 {
-    let x: i32 = 10
-    let y: i32 = 5
+    let x = 10
+    let y = 5
     return addValues(&x, &y)
 }

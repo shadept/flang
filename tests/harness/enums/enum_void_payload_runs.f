@@ -18,8 +18,8 @@ fn wrap(f: fn() $R) Option(R) {
 }
 
 pub fn main() i32 {
-    const direct: Option(void) = Some(build())
-    const generic: Option(void) = wrap(build)
+    const direct = Some(build())
+    const generic = wrap(build)
     if direct.is_none() or generic.is_none() {
         return 1
     }

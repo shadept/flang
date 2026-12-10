@@ -13,7 +13,7 @@ pub fn get_ref_opt(ptr: &i32, has_value: bool) &i32? {
 }
 
 pub fn main() i32 {
-    let x: i32 = 42
+    let x = 42
     let result: &i32? = get_ref_opt(&x, true)
 
     // Unwrap the optional to get the reference, then dereference

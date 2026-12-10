@@ -15,6 +15,6 @@ fn sum_pair(values: Pair(i32)) i32 {
 }
 
 pub fn main() i32 {
-    let pair: Pair(i32) = make_pair(3, 4)
+    let pair = make_pair(3, 4)
     return sum_pair(pair)
 }

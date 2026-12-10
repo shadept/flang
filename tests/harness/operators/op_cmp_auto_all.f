@@ -38,9 +38,9 @@ fn check_ne(a: Val, b: Val) i32 {
 }
 
 pub fn main() i32 {
-    let a: Val = Val { n = 3 }
-    let b: Val = Val { n = 7 }
-    let c: Val = Val { n = 3 }
+    let a = Val { n = 3 }
+    let b = Val { n = 7 }
+    let c = Val { n = 3 }
 
     // a < b => 1, a > b => 0, a <= c => 1, a >= c => 1, a == c => 1, a != b => 1
     // false cases: a > b => 0, b <= a => 0

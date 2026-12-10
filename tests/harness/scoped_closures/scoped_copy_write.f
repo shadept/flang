@@ -7,21 +7,21 @@ type Pad = struct {
 }
 
 fn snap(self: &Pad, f: move $F) i32 where F: #scoped fn() i32 {
-    const r: i32 = f()
+    const r = f()
     release(f)
     return r + self.base
 }
 
 // A closure writes nothing it holds by copy: its creator would never see the write.
 fn helper(pad: &Pad) i32 {
-    let n: i32 = 5i32
+    let n = 5
     return pad.snap {
-        n = 6i32 // error E2170
+        n = 6 // error E2170
         n
     }
 }
 
 pub fn main() i32 {
-    let pad: Pad = Pad { base = 0i32 }
+    let pad = Pad { base = 0 }
     return helper(&pad)
 }

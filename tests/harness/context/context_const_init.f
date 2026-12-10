@@ -9,8 +9,8 @@ fn read() i32 {
     return context.base
 }
 
-const seen: i32 = read()
+const seen = read()
 
 pub fn main() i32 {
-    return context(base = 1i32) { seen }
+    return context(base = 1) { seen }
 }

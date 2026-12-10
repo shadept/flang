@@ -56,10 +56,10 @@ pub fn main() i32 {
     let a = it.next()
     let b = it.next()
     let c = it.next()
-    if a.unwrap_or(0usize) != 3 {
+    if a.unwrap_or(0) != 3 {
         return 13
     }
-    if b.unwrap_or(0usize) != 200 {
+    if b.unwrap_or(0) != 200 {
         return 14
     }
     if c.is_some() {

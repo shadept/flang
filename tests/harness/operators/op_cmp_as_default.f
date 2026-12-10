@@ -14,12 +14,12 @@ fn reverse_i32(a: i32, b: i32) Ord {
 }
 
 pub fn main() i32 {
-    const m = my_min(5i32, 3i32)
-    if m != 3i32 {
+    const m = my_min(5i32, 3)
+    if m != 3 {
         return 1
     }
-    const m2 = my_min(5i32, 3i32, reverse_i32)
-    if m2 != 5i32 {
+    const m2 = my_min(5, 3, reverse_i32)
+    if m2 != 5 {
         return 2
     }
     return 0

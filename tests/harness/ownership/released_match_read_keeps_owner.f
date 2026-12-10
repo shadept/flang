@@ -20,7 +20,7 @@ fn close(h: move FileHandle) i32 {
 
 // A match that only reads leaves `o` live and whole, so it can still be released after.
 pub fn main() i32 {
-    let o: FileHandle? = Some(open(3))
+    let o = Some(open(3))
     const fd = o match {
         Some(h) => h.fd
         None => 0

@@ -36,7 +36,7 @@ pub fn main() i32 {
     show(w, "hi", "<4")
     show(w, 'z', "^3")
     show(w, 255u8, "x")
-    show(w, Point { x = 7i32, y = 0i32 }, "03")
+    show(w, Point { x = 7, y = 0 }, "03")
 
     println(sb.as_view())
     return 0

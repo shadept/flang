@@ -6,6 +6,6 @@
 
 pub fn main() i32 {
     let k = 7
-    let f = { x: i32 => x * k }
+    let f = { x => x * k }
     return f(2)
 }

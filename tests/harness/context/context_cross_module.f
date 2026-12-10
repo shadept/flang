@@ -11,7 +11,7 @@ pub fn main() i32 {
     if context.level != 5 {
         return 1
     }
-    const seen: i32 = context(level = 8i32) { level_here() }
+    const seen = context(level = 8) { level_here() }
     if seen != 8 {
         return 2
     }

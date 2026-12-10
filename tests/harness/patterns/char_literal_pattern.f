@@ -14,8 +14,8 @@ pub fn main() i32 {
     // char literal pattern decays to u8
     let r = c match {
         'A' => 1i32
-        'B' => 2i32
-        _ => 0i32
+        'B' => 2
+        _ => 0
     }
     if r != 1 {
         println("FAIL top")
@@ -26,8 +26,8 @@ pub fn main() i32 {
     let tok = Token.Char('l')
     let r2 = tok match {
         Char('l') => 10i32
-        Char(_) => 20i32
-        None => 30i32
+        Char(_) => 20
+        None => 30
     }
     if r2 != 10 {
         println("FAIL sub")

@@ -3,7 +3,7 @@
 
 // Nested while loops. Inner break only exits the inner loop.
 pub fn main() i32 {
-    let total: i32 = 0
+    let total = 0
     let i: i32 = 0
     while i < 3 {
         let j: i32 = 0

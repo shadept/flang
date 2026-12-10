@@ -30,17 +30,17 @@ fn tick_value(log: &i32, order: &i32) i32 {
 
 pub fn main() i32 {
     // Elements in written order.
-    let a: i32 = 0
-    let xs: [i32; 2] = [tick(&a), tick(&a)]
+    let a = 0
+    let xs = [tick(&a), tick(&a)]
     println(xs[0])
     println(xs[1])
 
     // Which side of `=` runs first.
-    let order: i32 = 0
-    let place_at: i32 = 0
-    let value_at: i32 = 0
-    let idx: usize = 0
-    let dst: [i32; 2] = [0, 0]
+    let order = 0
+    let place_at = 0
+    let value_at = 0
+    let idx = 0
+    let dst = [0, 0]
     dst[tick_usize(&idx, &place_at, &order)] = tick_value(&value_at, &order)
     print("place=")
     println(place_at)

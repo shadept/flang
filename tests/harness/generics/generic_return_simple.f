@@ -3,7 +3,7 @@
 
 // Simplest test: generic function with known type and literal
 pub fn main() i32 {
-    let x: i32 = 100
+    let x = 100
     let result = pick_second(x, 42)
     return result
 }

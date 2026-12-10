@@ -13,7 +13,7 @@ fn close(h: move FileHandle) i32 {
     return h.fd
 }
 
-let calls: i32 = 0
+let calls = 0
 
 fn deinit(self: move FileHandle) {
     calls = calls + 1

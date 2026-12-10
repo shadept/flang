@@ -11,6 +11,6 @@ fn make_pair(x: move $T, y: move T) Pair(T) {
 }
 
 pub fn main() i32 {
-    let p: Pair(i32) = make_pair(3, 4)
+    let p = make_pair(3, 4)
     return p.a + p.b
 }

@@ -29,9 +29,9 @@ fn get_pair_sum(v: &Value) i32 {
 }
 
 pub fn main() i32 {
-    let v1: Value = Value.Int(10)
-    let v2: Value = Value.Pair(20, 12)
-    let v3: Value = Value.None
+    let v1 = Value.Int(10)
+    let v2 = Value.Pair(20, 12)
+    let v3 = Value.None
 
     let r1 = get_int(&v1)
     if r1 != 10 { return 1 }

@@ -3,13 +3,13 @@
 
 // Slices compare element-wise: same length and `==` at every index.
 pub fn main() i32 {
-    let a: [i32; 3] = [1, 2, 3]
-    let b: [i32; 3] = [1, 2, 3]
-    let c: [i32; 3] = [1, 2, 4]
+    let a = [1, 2, 3]
+    let b = [1, 2, 3]
+    let c = [1, 2, 4]
     const sa: i32[] = a
     const sb: i32[] = b
     const sc: i32[] = c
-    let n: i32 = 0
+    let n = 0
     if sa == sb {
         n = n + 1
     }

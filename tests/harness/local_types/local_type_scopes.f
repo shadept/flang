@@ -23,7 +23,7 @@ pub fn main() i32 {
         v: i32
         w: i32
     }
-    let total: i32 = 0
+    let total = 0
     {
         type Kind = enum {
             Small

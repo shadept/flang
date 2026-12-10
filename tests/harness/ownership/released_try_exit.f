@@ -23,5 +23,5 @@ fn first(xs: i32?) i32? {
 }
 
 pub fn main() i32 {
-    return first(Some(0i32)) ?? 0
+    return first(Some(0)) ?? 0
 }

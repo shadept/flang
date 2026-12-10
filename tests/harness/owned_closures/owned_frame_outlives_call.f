@@ -13,21 +13,21 @@ type Later = struct {
 // An owned body's locals outlive its call: a closure it leaves behind reads them, and its top-scope
 // defer runs at the release.
 fn run(body: move $F) i32 where F: owned fn(&Later) i32 {
-    let later: Later = Later { f = { => 0i32 } }
-    const r: i32 = body(&later)
+    let later = Later { f = { => 0 } }
+    const r = body(&later)
     println("body returned")
-    const late: i32 = later.f()
+    const late = later.f()
     body.deinit()
     println("released")
-    return r * 100i32 + late
+    return r * 100 + late
 }
 
 pub fn main() i32 {
     return run { l =>
-        let count: i32 = 7i32
+        let count = 7
         defer println(count)
-        l.f = { => count + 1i32 }
-        count = count + 1i32
-        1i32
+        l.f = { => count + 1 }
+        count = count + 1
+        1
     }
 }

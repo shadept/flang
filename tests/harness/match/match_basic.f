@@ -7,8 +7,8 @@ type Value = enum {
 }
 
 pub fn main() i32 {
-    let v1: Value = Value.Some(5)
-    let v2: Value = Value.None
+    let v1 = Value.Some(5)
+    let v2 = Value.None
     
     // All variants covered - exhaustive
     let r1 = v1 match {

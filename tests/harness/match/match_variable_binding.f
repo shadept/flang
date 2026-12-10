@@ -8,9 +8,9 @@ type Data = enum {
 }
 
 pub fn main() i32 {
-    let d1: Data = Data.Single(10)
-    let d2: Data = Data.Pair(5, 15)
-    let d3: Data = Data.Triple(1, 2, 2)
+    let d1 = Data.Single(10)
+    let d2 = Data.Pair(5, 15)
+    let d3 = Data.Triple(1, 2, 2)
     
     let r1 = d1 match {
         Single(x) => x,

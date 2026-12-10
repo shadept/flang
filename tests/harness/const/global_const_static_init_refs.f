@@ -34,7 +34,7 @@ fn double(x: i32) i32 {
     return x + x
 }
 
-const BACKING: Handle = Handle { fd = 7 }
+const BACKING = Handle { fd = 7 }
 const OPS = Ops { twice = double }
 
 const BARE: Mode = Read

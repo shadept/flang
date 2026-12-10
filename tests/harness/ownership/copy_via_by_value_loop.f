@@ -19,7 +19,7 @@ fn close(h: move FileHandle) i32 {
 // A by-value loop copies each element, so the iterator's `next` requires `T: copyable`: the error
 // names a line in this file, not the container's source.
 pub fn main() i32 {
-    let xs: List(FileHandle) = list(2)
+    let xs = list(2)
     xs.push(open(3))
     for h in xs {
         return h.fd

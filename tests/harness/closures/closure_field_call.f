@@ -21,7 +21,7 @@ fn invoke(h: &Holder($F), x: i32) i32 {
 
 pub fn main() i32 {
     let scale = 10
-    let h = make_holder { x: i32 => x * scale }
+    let h = make_holder { it * scale }
 
     // Direct field call
     let a = h.f(2)

@@ -7,7 +7,7 @@ import std.string
 
 // `o ?? d` hands out `o`'s payload when the result is kept, so `o` is consumed.
 pub fn main() i32 {
-    let o: OwnedString? = Some(from_view("x"))
+    let o = Some(from_view("x"))
     let s = o ?? from_view("")
     s.deinit()
     o.deinit() // error E2123

@@ -17,7 +17,7 @@ fn close(h: move FileHandle) i32 {
 }
 
 pub fn main() i32 {
-    let q: Deque(FileHandle) = deque(2)
+    let q = deque(2)
     let h = open(3)
     q.push_back(h)
     q.push_front(open(4))

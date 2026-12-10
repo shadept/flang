@@ -12,7 +12,7 @@ pub fn main() i32 {
     if t.len != 2 {
         return 1
     }
-    let c = 55u8
+    let c = 55
     if !c.is_digit() {
         return 2
     }

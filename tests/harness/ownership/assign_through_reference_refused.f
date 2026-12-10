@@ -19,7 +19,7 @@ fn reopen(slot: &FileHandle, count: &i32) {
 
 pub fn main() i32 {
     let h = open(1)
-    let n: i32 = 0
+    let n = 0
     reopen(&h, &n)
     return n
 }

@@ -5,6 +5,6 @@ pub fn getHundred() i32 {
 }
 
 pub fn main() i32 {
-    let result: i32 = getHundred()
+    let result = getHundred()
     return result
 }

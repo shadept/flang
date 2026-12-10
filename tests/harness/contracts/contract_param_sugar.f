@@ -39,7 +39,7 @@ fn same(a: i32, b: i32) bool {
 
 // `it: move Iter(Item: Same)` is `it: move $I where I: Iter(Item: Same)`.
 fn count_same(it: move Iter(Item: Same), x: i32) i32 {
-    let n: i32 = 0
+    let n = 0
     loop {
         const v = it.next()
         if v.is_none() {
@@ -63,5 +63,5 @@ fn advance_both(a: &Iter, b: &Iter) i32 {
 pub fn main() i32 {
     let c = Counter { n = 0, limit = 5 }
     let d = Ones { left = 0 }
-    return count_same(Counter { n = 0, limit = 5 }, 3i32) + advance_both(&c, &d) + 2
+    return count_same(Counter { n = 0, limit = 5 }, 3) + advance_both(&c, &d) + 2
 }

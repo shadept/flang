@@ -9,19 +9,19 @@ type Pad = struct {
 }
 
 fn snap(self: &Pad, f: move $F) i32 where F: #scoped fn() i32 {
-    const r: i32 = f()
+    const r = f()
     release(f)
     return r + self.base
 }
 
 // A copy is a duplicate, so a non-copyable binding that must be copied cannot be captured.
 fn helper(pad: &Pad) i32 {
-    let s: OwnedString = from_view("x")
+    let s = from_view("x")
     defer s.deinit()
     return pad.snap { s.view().len as i32 } // error E2169
 }
 
 pub fn main() i32 {
-    let pad: Pad = Pad { base = 0i32 }
+    let pad = Pad { base = 0 }
     return helper(&pad)
 }

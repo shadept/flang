@@ -9,7 +9,7 @@ import std.result
 import std.task
 
 fn produce(ch: &Channel(i32)) i32 {
-    for i in 1i32..6i32 {
+    for i in 1..6 {
         ch.send(i).await() ?? return -1
     }
     ch.close()
@@ -17,19 +17,19 @@ fn produce(ch: &Channel(i32)) i32 {
 }
 
 fn consume(ch: &Channel(i32)) i32 {
-    let total: i32 = 0
+    let total = 0
     loop {
-        const v: i32 = ch.recv().await() ?? break
+        const v = ch.recv().await() ?? break
         total = total * 10 + v
     }
     return total
 }
 
 pub fn main() i32 {
-    let ch: Channel(i32) = channel()
-    const total: i32 = concurrent {
-        const p: Task(i32) = scope.spawn { produce(&ch) }
-        const c: Task(i32) = scope.spawn { consume(&ch) }
+    let ch = channel()
+    const total = concurrent {
+        const p = scope.spawn { produce(&ch) }
+        const c = scope.spawn { consume(&ch) }
         p.await().unwrap() + c.await().unwrap()
     }
     ch.deinit()

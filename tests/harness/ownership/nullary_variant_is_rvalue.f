@@ -18,7 +18,7 @@ pub fn main() i32 {
     if empty.is_some() {
         return 1
     }
-    let full: FileHandle? = Some(open(3))
+    let full = Some(open(3))
     if full.is_none() {
         return 2
     }

@@ -18,14 +18,14 @@ pub fn main() i32 {
         return 3
     }
 
-    s.push(10i32)
-    s.push(20i32)
-    s.push(30i32)
+    s.push(10)
+    s.push(20)
+    s.push(30)
 
     if s.len() != 3 {
         return 4
     }
-    if s.peek().unwrap_or(0i32) != 30i32 {
+    if s.peek().unwrap_or(0) != 30 {
         return 5
     }
     if s.len() != 3 {
@@ -34,16 +34,16 @@ pub fn main() i32 {
 
     // peek_ref mutates the top in place
     s.peek_ref() match {
-        Some(p) => p.* = 99i32
+        Some(p) => p.* = 99
         None => return 7
     }
-    if s.pop().unwrap_or(0i32) != 99i32 {
+    if s.pop().unwrap_or(0) != 99 {
         return 8
     }
-    if s.pop().unwrap_or(0i32) != 20i32 {
+    if s.pop().unwrap_or(0) != 20 {
         return 9
     }
-    if s.pop().unwrap_or(0i32) != 10i32 {
+    if s.pop().unwrap_or(0) != 10 {
         return 10
     }
     if !s.is_empty() {
@@ -51,29 +51,29 @@ pub fn main() i32 {
     }
 
     // clear preserves the buffer so subsequent pushes reuse it
-    s.push(1i32)
-    s.push(2i32)
+    s.push(1)
+    s.push(2)
     s.clear()
     if !s.is_empty() {
         return 12
     }
-    s.push(7i32)
-    if s.pop().unwrap_or(0i32) != 7i32 {
+    s.push(7)
+    if s.pop().unwrap_or(0) != 7 {
         return 13
     }
 
     // as_slice walks bottom-to-top
-    s.push(1i32)
-    s.push(2i32)
-    s.push(3i32)
+    s.push(1)
+    s.push(2)
+    s.push(3)
     let view = s.as_slice()
     if view.len != 3 {
         return 14
     }
-    if view[0] != 1i32 {
+    if view[0] != 1 {
         return 15
     }
-    if view[2] != 3i32 {
+    if view[2] != 3 {
         return 16
     }
 

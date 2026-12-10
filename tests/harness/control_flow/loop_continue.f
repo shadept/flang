@@ -3,8 +3,8 @@
 
 // Test loop with continue - sum only even iterations
 pub fn main() i32 {
-    let i: i32 = 0
-    let sum: i32 = 0
+    let i = 0
+    let sum = 0
     loop {
         i = i + 1
         if (i > 5) {

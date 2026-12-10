@@ -45,11 +45,11 @@ fn cancel_after_rounds(s: &Scope) i32 {
 }
 
 pub fn main() i32 {
-    let log: Log = Log { cleaned = 0, rounds = 0, inner_saw = false }
-    const cancelled: bool = concurrent {
-        const w: Task(i32) = scope.spawn { worker(&log) }
-        const n: Task(bool) = scope.spawn { nested_watcher(&log) }
-        const c: Task(i32) = scope.spawn { cancel_after_rounds(scope) }
+    let log = Log { cleaned = 0, rounds = 0, inner_saw = false }
+    const cancelled = concurrent {
+        const w = scope.spawn { worker(&log) }
+        const n = scope.spawn { nested_watcher(&log) }
+        const c = scope.spawn { cancel_after_rounds(scope) }
         w.await().is_err() and n.await().is_err() and c.await().is_err()
     }
     if !cancelled {

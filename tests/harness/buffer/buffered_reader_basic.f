@@ -27,7 +27,7 @@ fn read(self: &Source, buf: u8[]) usize {
 #implement(Source, Reader)
 
 pub fn main() i32 {
-    let data: [u8; 5] = [10, 20, 30, 40, 50]
+    let data = [10, 20, 30, 40, 50]
     let src = make_source(data)
     let storage: [u8; 8]
 

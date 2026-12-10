@@ -69,6 +69,6 @@ pub fn main() i32 {
     const xy = twice(&t)
     let c = Counter { n = 10, limit = 20 }
     const p: Pairs(Counter) = pair_up(&c)
-    const sum: i64 = total(&s) + xy.0.score() + xy.1.score() + p.0 + p.1
+    const sum = total(&s) + xy.0.score() + xy.1.score() + p.0 + p.1
     return sum as i32
 }

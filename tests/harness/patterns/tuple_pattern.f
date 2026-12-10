@@ -5,7 +5,7 @@ import std.io.print
 
 fn classify(p: (i32, bool)) i32 {
     return p match {
-        (0, _) => 0i32,
+        (0, _) => 0,
         (n, true) => n,
         (n, false) => -n,
     }
@@ -13,10 +13,10 @@ fn classify(p: (i32, bool)) i32 {
 
 fn corner(p: (i32, i32)) i32 {
     return p match {
-        (0, 0) => 1i32,
-        (_, 0) => 2i32,
-        (0, _) => 3i32,
-        (_, _) => 4i32,
+        (0, 0) => 1,
+        (_, 0) => 2,
+        (0, _) => 3,
+        (_, _) => 4,
     }
 }
 

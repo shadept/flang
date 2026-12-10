@@ -28,7 +28,7 @@ fn show2(a: i32, b: i32) {
 }
 
 pub fn main() i32 {
-    let n: i32 = 0
+    let n = 0
     show3(tick(&n), tick(&n), tick(&n))
     show2(tick(&n), tick(&n))
     return 0

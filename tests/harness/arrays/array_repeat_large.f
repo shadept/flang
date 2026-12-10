@@ -13,8 +13,8 @@ type Pair = struct {
 }
 
 fn runtime_fill(fill: u8) u64 {
-    let buf: [u8; 4096] = [fill; 4096]
-    let s: u64 = 0
+    let buf = [fill; 4096]
+    let s = 0
     for i in 0..4096 {
         s = s + buf[i] as u64
     }
@@ -23,7 +23,7 @@ fn runtime_fill(fill: u8) u64 {
 
 pub fn main() i32 {
     let big: [u8; 100] = [7; 100]
-    let s: i32 = 0
+    let s = 0
     for i in 0..100 {
         s = s + big[i] as i32
     }
@@ -45,7 +45,7 @@ pub fn main() i32 {
         return 4
     }
 
-    let pairs: [Pair; 70] = [Pair { a = 1, b = 9 }; 70]
+    let pairs = [Pair { a = 1, b = 9 }; 70]
     if pairs[0].a != 1 or pairs[69].b != 9 {
         return 5
     }

@@ -9,7 +9,7 @@ type Private = struct {
 
 pub fn main() i32 {
     pub type InFn = i32 // error[E2164]
-    const p: Private = Private { i = 1 }
+    const p = Private { i = 1 }
     const x: InFn = 2
     return p.i + x
 }

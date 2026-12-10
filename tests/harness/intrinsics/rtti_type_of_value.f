@@ -13,7 +13,7 @@ type Point = struct {
 pub fn main() i32 {
     let n: i32 = 4
     let p = Point { x = 1 }
-    let score: i32 = 0
+    let score = 0
     if type_of(n).name == "i32" {
         score = score + 1
     }

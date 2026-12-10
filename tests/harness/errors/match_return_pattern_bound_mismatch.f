@@ -12,8 +12,8 @@ import std.option
 fn maybe() i32? { return Some(1) }
 
 fn caller() i32 {
-    let opt: Option(i32) = maybe()
-    let tr: TryResult(i32, Option(i32)) = op_try(opt)
+    let opt = maybe()
+    let tr = op_try(opt)
     let v: i32 = tr match {
         Continue(x) => x,
         Return(r) => return r,

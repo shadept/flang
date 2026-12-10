@@ -19,25 +19,25 @@ pub fn main() i32 {
     }
 
     // Queue: push_back / pop_front yields FIFO.
-    dq.push_back(1i32)
-    dq.push_back(2i32)
-    dq.push_back(3i32)
+    dq.push_back(1)
+    dq.push_back(2)
+    dq.push_back(3)
     if dq.len != 3 {
         return 4
     }
-    if dq.peek_front().unwrap_or(0i32) != 1i32 {
+    if dq.peek_front().unwrap_or(0) != 1 {
         return 5
     }
-    if dq.peek_back().unwrap_or(0i32) != 3i32 {
+    if dq.peek_back().unwrap_or(0) != 3 {
         return 6
     }
-    if dq.pop_front().unwrap_or(0i32) != 1i32 {
+    if dq.pop_front().unwrap_or(0) != 1 {
         return 7
     }
-    if dq.pop_front().unwrap_or(0i32) != 2i32 {
+    if dq.pop_front().unwrap_or(0) != 2 {
         return 8
     }
-    if dq.pop_front().unwrap_or(0i32) != 3i32 {
+    if dq.pop_front().unwrap_or(0) != 3 {
         return 9
     }
     if !dq.is_empty() {
@@ -45,30 +45,30 @@ pub fn main() i32 {
     }
 
     // Stack: push_back / pop_back yields LIFO.
-    dq.push_back(10i32)
-    dq.push_back(20i32)
-    dq.push_back(30i32)
-    if dq.pop_back().unwrap_or(0i32) != 30i32 {
+    dq.push_back(10)
+    dq.push_back(20)
+    dq.push_back(30)
+    if dq.pop_back().unwrap_or(0) != 30 {
         return 11
     }
-    if dq.pop_back().unwrap_or(0i32) != 20i32 {
+    if dq.pop_back().unwrap_or(0) != 20 {
         return 12
     }
-    if dq.pop_back().unwrap_or(0i32) != 10i32 {
+    if dq.pop_back().unwrap_or(0) != 10 {
         return 13
     }
 
     // push_front prepends.
-    dq.push_front(2i32)
-    dq.push_front(1i32)
-    dq.push_back(3i32)
-    if dq.pop_front().unwrap_or(0i32) != 1i32 {
+    dq.push_front(2)
+    dq.push_front(1)
+    dq.push_back(3)
+    if dq.pop_front().unwrap_or(0) != 1 {
         return 14
     }
-    if dq.pop_front().unwrap_or(0i32) != 2i32 {
+    if dq.pop_front().unwrap_or(0) != 2 {
         return 15
     }
-    if dq.pop_front().unwrap_or(0i32) != 3i32 {
+    if dq.pop_front().unwrap_or(0) != 3 {
         return 16
     }
 
@@ -86,7 +86,7 @@ pub fn main() i32 {
         }
     }
     // Drain and check contents in order.
-    let expected = 14i32
+    let expected = 14
     loop {
         let v_opt = dq2.pop_front()
         if v_opt.is_none() {
@@ -95,7 +95,7 @@ pub fn main() i32 {
         if v_opt.unwrap() != expected {
             return 18
         }
-        expected = expected + 1i32
+        expected = expected + 1
     }
 
     return 0

@@ -24,16 +24,16 @@ fn read(p: &u8) i32 {
 
 pub fn main() i32 {
     let xs: [i32; 4] = [3, 1, 4, 2]
-    const base: &u8 = &xs[0] as &u8
+    const base = &xs[0] as &u8
     const desc: Compare = by_desc
-    qsort(base, 4usize, 4usize, desc)
+    qsort(base, 4, 4, desc)
     if xs[0] != 4 or xs[3] != 1 {
         return 1
     }
-    qsort(base, 4usize, 4usize, { a: &u8, b: &u8 => read(a) - read(b) })
+    qsort(base, 4, 4, { a, b => read(a) - read(b) })
     if xs[0] != 1 or xs[3] != 4 {
         return 2
     }
-    const h: Hooks = Hooks { magnitude = abs }
-    return h.magnitude(-7i32) - 7
+    const h = Hooks { magnitude = abs }
+    return h.magnitude(-7) - 7
 }

@@ -16,6 +16,6 @@ fn close(h: move FileHandle) i32 {
 
 pub fn main() i32 {
     let h = open(3)
-    let xs: [FileHandle; 2] = [h, open(4)]   // error E2124: needs `move h`
+    let xs = [h, open(4)]   // error E2124: needs `move h`
     return 0
 }

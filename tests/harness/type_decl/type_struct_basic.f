@@ -7,6 +7,6 @@ type Foo = struct {
 }
 
 pub fn main() i32 {
-    let f: Foo = Foo { x = 42, y = 10 }
+    let f = Foo { x = 42, y = 10 }
     return f.x
 }

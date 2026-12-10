@@ -27,7 +27,7 @@ fn same_ref(a: &$T, b: &T) bool where T: Eq {
 }
 
 pub fn main() i32 {
-    if !same(3i32, 3i32) or same(1.5f64, 2.5f64) or !same('a', 'a') or !same(true, true) {
+    if !same(3i32, 3) or same(1.5f64, 2.5) or !same('a', 'a') or !same(true, true) {
         return 1
     }
     if !same(Color.Red, Color.Red) or same(Color.Red, Color.Green) {

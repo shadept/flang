@@ -20,7 +20,7 @@ pub fn main() i32 {
     h.close()
     let k: i32 = 0
     k match {
-        0i32 => {
+        0 => {
             h = open(3)
         }
         else => {

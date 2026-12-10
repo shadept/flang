@@ -8,7 +8,7 @@ type Color = enum {
 }
 
 pub fn main() i32 {
-    let c: Color = Color.Red
+    let c = Color.Red
     return c match {
         Red => 1,
         Yellow => 2,  // ERROR: no variant `Yellow` in enum `Color`

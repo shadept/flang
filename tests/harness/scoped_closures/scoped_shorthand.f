@@ -7,6 +7,6 @@ fn twice(f: #scoped fn() i32) i32 {
 }
 
 pub fn main() i32 {
-    const x: i32 = 4i32
-    return twice { x } + 1i32
+    const x = 4
+    return twice { x } + 1
 }

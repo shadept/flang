@@ -18,7 +18,7 @@ pub fn getThird(pp: &&Data) i32 {
 }
 
 pub fn main() i32 {
-    let d: Data = Data { first = 11, second = 22, third = 33 }
-    let ptr: &Data = &d
+    let d = Data { first = 11, second = 22, third = 33 }
+    let ptr = &d
     return getSecond(&ptr) + getThird(&ptr)
 }

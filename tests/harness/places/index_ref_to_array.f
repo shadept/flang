@@ -13,11 +13,11 @@
 // `N` off the semantic type instead. See HmAstLowering.DecayIndexBase.
 
 fn first(xs: &[i32; 4]) i32 {
-    return xs[0usize]
+    return xs[0]
 }
 
 fn last(xs: &[i32; 4]) i32 {
-    return xs[3usize]
+    return xs[3]
 }
 
 fn sum_slice(xs: i32[]) i32 {
@@ -27,8 +27,8 @@ fn sum_slice(xs: i32[]) i32 {
 }
 
 pub fn main() i32 {
-    let flags: i32 = 0
-    let a: [i32; 4] = [10, 20, 30, 40]
+    let flags = 0
+    let a = [10, 20, 30, 40]
 
     // 1. index through a reference to a fixed array
     if first(&a) == 10 { flags = flags + 1 }

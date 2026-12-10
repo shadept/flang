@@ -5,7 +5,7 @@
 // Use a nested block to test defer execution
 
 pub fn main() i32 {
-    let x: i32 = 0
+    let x = 0
 
     {
         defer x = 10

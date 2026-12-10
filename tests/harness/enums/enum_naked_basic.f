@@ -15,15 +15,15 @@ type Status = enum {
 }
 
 pub fn main() i32 {
-    let o: Ord = Ord.Greater
-    let val: i32 = o match {
+    let o = Ord.Greater
+    let val = o match {
         Less => -1,
         Equal => 0,
         Greater => 1
     }
 
-    let s: Status = Status.D
-    let sval: i32 = s match {
+    let s = Status.D
+    let sval = s match {
         A => 0,
         B => 1,
         C => 6,

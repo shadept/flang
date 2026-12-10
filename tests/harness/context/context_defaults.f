@@ -19,7 +19,7 @@ type Limits = struct {
     max: i32
 }
 
-const default_limits: Limits = Limits { max = 42 }
+const default_limits = Limits { max = 42 }
 
 fn seven() i32 {
     return 7
@@ -32,10 +32,10 @@ context mode: Mode = Mode.Loud
 
 pub fn main() i32 {
     println(context.name)
-    const f: fn() i32 = context.count
+    const f = context.count
     println(f())
     println(context.limits.max)
-    const loud: bool = context.mode match {
+    const loud = context.mode match {
         Loud => true
         Quiet => false
     }

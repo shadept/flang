@@ -21,14 +21,14 @@ fn seven() i32 {
 }
 
 pub fn main() i32 {
-    const n: i32 = 20
-    if ref_of(&n).plus_one() != 21i32 {
+    const n = 20
+    if ref_of(&n).plus_one() != 21 {
         return 1
     }
-    if seven().plus_one() != 8i32 {
+    if seven().plus_one() != 8 {
         return 2
     }
-    if ref_of(&n).twice() != 40i32 {
+    if ref_of(&n).twice() != 40 {
         return 3
     }
     return 0

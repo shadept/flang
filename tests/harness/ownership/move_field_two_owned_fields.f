@@ -5,7 +5,7 @@ type Inner = struct {
     owned fd: i32
 }
 
-let closed: i32 = 0
+let closed = 0
 
 fn deinit(self: move Inner) {
     closed = closed + 1

@@ -25,7 +25,7 @@ fn descend() {
 
 pub fn main() i32 {
     show()
-    context(depth = 1u32) {
+    context(depth = 1) {
         show()
         descend()
         show()

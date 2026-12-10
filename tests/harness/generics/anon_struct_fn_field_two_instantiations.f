@@ -29,13 +29,13 @@ fn take(self: &Wrap($T)) T where T: copyable {
 }
 
 pub fn main() i32 {
-    let wf = mk(Foo { x = 1i32 }) { p: &Foo => }
-    if take(&wf).x != 1i32 {
+    let wf = mk(Foo { x = 1 }) { p => }
+    if take(&wf).x != 1 {
         return 1
     }
 
-    let wb = mk(Bar { y = 2i32 }) { p: &Bar => }
-    if take(&wb).y != 2i32 {
+    let wb = mk(Bar { y = 2 }) { p => }
+    if take(&wb).y != 2 {
         return 2
     }
 

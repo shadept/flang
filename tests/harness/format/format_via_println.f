@@ -21,6 +21,6 @@ pub fn format(self: &Tag, w: Writer, spec: String) {
 }
 
 pub fn main() i32 {
-    println(Tag { n = 9i32 })
+    println(Tag { n = 9 })
     return 0
 }

@@ -15,6 +15,6 @@ pub fn getLast(s: &Large) i32 {
 }
 
 pub fn main() i32 {
-    let s: Large = Large { a = 1, b = 2, c = 3, d = 4, e = 99 }
+    let s = Large { a = 1, b = 2, c = 3, d = 4, e = 99 }
     return getLast(&s)
 }

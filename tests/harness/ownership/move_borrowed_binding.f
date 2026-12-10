@@ -21,6 +21,6 @@ fn take(o: &Option(FileHandle)) i32 {
 }
 
 pub fn main() i32 {
-    let o: FileHandle? = Some(open(3))
+    let o = Some(open(3))
     return take(&o)
 }

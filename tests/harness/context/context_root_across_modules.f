@@ -9,7 +9,7 @@ import std.option
 import std.task
 
 pub fn main() i32 {
-    const m: Memory = alloc(context.allocator, 16, 8) ?? return 1
+    const m = alloc(context.allocator, 16, 8) ?? return 1
     leak(m)
     if context.job.is_cancelled() {
         return 2

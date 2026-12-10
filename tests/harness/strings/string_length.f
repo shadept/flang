@@ -7,8 +7,8 @@ import core.string
 import std.io.print
 
 pub fn main() i32 {
-    let s1: String = "hello"
-    let s2: String = "world!!!"
+    let s1 = "hello"
+    let s2 = "world!!!"
     println(s1)
     println(s2)
     return (s1.len + s2.len) as i32

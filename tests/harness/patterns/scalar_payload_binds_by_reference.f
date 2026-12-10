@@ -31,26 +31,26 @@ fn element_of(t: &(i32, i32)) &i32 {
 }
 
 fn some_three() Option(i32) {
-    return Some(3i32)
+    return Some(3)
 }
 
 pub fn main() i32 {
-    let o: Option(i32) = Some(1i32)
-    payload_of(&o).* = 9i32
+    let o = Some(1)
+    payload_of(&o).* = 9
     println(o.unwrap())
 
-    let p = Pair { a = 0i32, b = 1i32 }
-    field_of(&p).* = 8i32
+    let p = Pair { a = 0, b = 1 }
+    field_of(&p).* = 8
     println(p.b)
 
-    let t: (i32, i32) = (0i32, 1i32)
-    element_of(&t).* = 7i32
+    let t = (0, 1)
+    element_of(&t).* = 7
     println(t.1)
 
     // A temporary scrutinee has no storage to name: its binding is a copy.
-    const three: i32 = some_three() match {
+    const three = some_three() match {
         Some(v) => v
-        None => 0i32
+        None => 0
     }
     println(three)
     return 0

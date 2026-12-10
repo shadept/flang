@@ -23,14 +23,14 @@ fn emit(tag: String) {
 }
 
 pub fn main() i32 {
-    let bad_counter: i32 = 0
+    let bad_counter = 0
     defer emit("outer")
 
-    for i in 0usize..5usize {
-        defer emit(if i == 0usize { "body-defer:0" } else { "body-defer:1" })
-        emit(if i == 0usize { "loop:0" } else { "loop:1" })
+    for i in 0..5usize {
+        defer emit(if i == 0 { "body-defer:0" } else { "body-defer:1" })
+        emit(if i == 0 { "loop:0" } else { "loop:1" })
 
-        if i == 1usize {
+        if i == 1 {
             defer emit("inner-defer")
             emit("before-break")
             break

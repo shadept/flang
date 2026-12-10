@@ -4,7 +4,7 @@
 import core.range
 
 pub fn main() i32 {
-    let sum: i32 = 0
+    let sum = 0
     let r = 0..4 as i32
     for i in r {
         sum = sum + i

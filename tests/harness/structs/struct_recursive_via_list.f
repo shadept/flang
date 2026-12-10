@@ -24,12 +24,12 @@ pub fn main() i32 {
     let leaf1 = TreeNode { value = 1, children = list(0) }
     let leaf2 = TreeNode { value = 2, children = list(0) }
 
-    let mid_children: List(TreeNode) = list(2)
+    let mid_children = list(2)
     mid_children.push(leaf1)
     mid_children.push(leaf2)
     let mid = TreeNode { value = 3, children = move mid_children }
 
-    let root_children: List(TreeNode) = list(1)
+    let root_children = list(1)
     root_children.push(mid)
     let root = TreeNode { value = 0, children = move root_children }
 

@@ -19,9 +19,9 @@ fn emit(tag: String) {
 pub fn main() i32 {
     defer emit("outer")
 
-    for i in 0usize..3usize {
-        defer emit(if i == 0usize { "body:0" } else if i == 1usize { "body:1" } else { "body:2" })
-        if i == 1usize {
+    for i in 0..3usize {
+        defer emit(if i == 0 { "body:0" } else if i == 1 { "body:1" } else { "body:2" })
+        if i == 1 {
             defer emit("inner:1")
             continue
         }

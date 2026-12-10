@@ -11,30 +11,30 @@ pub fn main() i32 {
     list.push(5)
     list.push(10)
 
-    let len1: usize = list.len
+    let len1 = list.len
     if (len1 != 2) {
         return 1
     }
 
     // Test get - op_index returns the element by value.
-    let first: i32 = list[0]
-    let second: i32 = list[1]
+    let first = list[0]
+    let second = list[1]
 
     // Test set
     list.set(0, 7)
-    let updated: i32 = list[0]
+    let updated = list[0]
     if (updated != 7) {
         return 2
     }
 
     // Test pop
-    let popped: i32? = list.pop()
-    let pop_val: i32 = unwrap_or(popped, 0)
+    let popped = list.pop()
+    let pop_val = unwrap_or(popped, 0)
     if (pop_val != 10) {
         return 3
     }
 
-    let len2: usize = list.len
+    let len2 = list.len
     if (len2 != 1) {
         return 4
     }

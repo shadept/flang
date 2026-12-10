@@ -10,16 +10,16 @@ import std.task
 pub fn main() i32 {
     let results: Channel(i32) = channel(3)
     concurrent {
-        for i in 0i32..3i32 {
-            const v: i32 = i * 10i32
+        for i in 0..3 {
+            const v = i * 10
             scope.launch {
-                let _sent: Result((), TrySendError(i32)) = results.try_send(v)
+                let _sent = results.try_send(v)
             }
         }
     }
-    let sum: i32 = 0i32
+    let sum = 0
     for _k in 0i32..3i32 {
-        sum = sum + (results.try_recv() ?? 0i32)
+        sum = sum + (results.try_recv() ?? 0)
     }
     results.deinit()
     return sum

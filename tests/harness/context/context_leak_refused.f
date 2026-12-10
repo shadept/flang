@@ -11,7 +11,7 @@ type Svc = struct {
 context svc: &Svc? = null
 
 fn leak() i32 {
-    let s = Svc { n = 42i32 }
+    let s = Svc { n = 42 }
     const c = context(svc = Some(&s)) { context }        // error E2149: not a value
     return 0
 }

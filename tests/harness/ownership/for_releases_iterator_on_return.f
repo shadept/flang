@@ -12,7 +12,7 @@ fn first(xs: &List(i32)) i32 {
 
 // A `return` from inside the loop releases the drain too: the two untaken elements go back.
 pub fn main() i32 {
-    let xs: List(i32) = list(4)
+    let xs = list(4)
     xs.push(7)
     xs.push(8)
     xs.push(9)

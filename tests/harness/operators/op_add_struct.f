@@ -14,11 +14,11 @@ pub fn op_add(lhs: Vec2, rhs: Vec2) Vec2 {
 }
 
 pub fn main() i32 {
-    let a: Vec2 = Vec2 { x = 5, y = 3 }
-    let b: Vec2 = Vec2 { x = 2, y = 5 }
+    let a = Vec2 { x = 5, y = 3 }
+    let b = Vec2 { x = 2, y = 5 }
 
     // This should use our op_add function
-    let c: Vec2 = a + b
+    let c = a + b
 
     // c.x should be 7, c.y should be 8, total = 15
     return c.x + c.y

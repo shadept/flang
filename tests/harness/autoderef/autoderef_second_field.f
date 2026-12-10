@@ -12,6 +12,6 @@ pub fn getY(p: &Point) i32 {
 }
 
 pub fn main() i32 {
-    let p: Point = Point { x = 10, y = 42 }
+    let p = Point { x = 10, y = 42 }
     return getY(&p)
 }

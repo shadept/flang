@@ -24,7 +24,7 @@ fn dispose(h: move FileHandle) {}
 
 // `each` lends `s[i]` (`F: fn(T)`); `dispose` needs ownership. Its bound refuses it here.
 pub fn main() i32 {
-    let xs: [FileHandle; 2] = [open(3), open(4)]
+    let xs = [open(3), open(4)]
     each(xs, dispose)              // error E2134
     return 0
 }

@@ -40,7 +40,7 @@ pub fn main() i32 {
     if p.payload[2] != 12 { return 6 }
 
     // 10 + 20 + 12 = 42
-    let total: i32 = p.payload[0] as i32 + p.payload[1] as i32 + p.payload[2] as i32
+    let total = p.payload[0] as i32 + p.payload[1] as i32 + p.payload[2] as i32
     if total != 42 { return 7 }
 
     // Verify sizes: Header = 2*i32 = 8, Packet = Header(8) + [u8;8](8) + usize(8) = 24

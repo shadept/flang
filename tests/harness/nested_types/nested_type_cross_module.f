@@ -9,12 +9,12 @@ pub fn main() i32 {
     const m: Pub.Mode = Pub.Mode.Off(5)
     const on: Pub.Mode = Pub.Mode.On
     const c: Gen(i32).Cell(u8) = Gen(i32).Cell(u8) { t = 10, u = 2 }
-    const name: String = type_info(Gen(i32).Cell(u8)).name
-    const mv: i32 = m match {
+    const name = type_info(Gen(i32).Cell(u8)).name
+    const mv = m match {
         On => 0
         Off(v) => v
     }
-    const ov: i32 = on match {
+    const ov = on match {
         On => 100
         Off(v) => v
     }

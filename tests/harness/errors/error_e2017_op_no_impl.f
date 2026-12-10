@@ -8,8 +8,8 @@ type NoOps = struct {
 }
 
 pub fn main() i32 {
-    let a: NoOps = NoOps { val = 1 }
-    let b: NoOps = NoOps { val = 2 }
+    let a = NoOps { val = 1 }
+    let b = NoOps { val = 2 }
 
     // No op_add is defined for NoOps - should produce E2017
     let c: NoOps = a + b

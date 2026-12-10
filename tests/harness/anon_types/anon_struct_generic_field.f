@@ -29,16 +29,16 @@ fn swap(p: Pair($T)) Pair(T) where T: copyable {
 }
 
 pub fn main() i32 {
-    let p: Pair(i32) = Pair(i32) { inner = .{ a = 1, b = 2 }, tag = 0 }
-    const q: Pair(bool) = Pair(bool) { inner = .{ a = true, b = false }, tag = 7 }
+    let p = Pair(i32) { inner = .{ a = 1, b = 2 }, tag = 0 }
+    const q = Pair(bool) { inner = .{ a = true, b = false }, tag = 7 }
     p.inner.a = 10
-    const s: Pair(bool) = swap(q)
-    const m: Msg(i32) = Msg(i32).Point(.{ x = 3, y = 4 })
-    const mx: i32 = m match {
+    const s = swap(q)
+    const m = Msg(i32).Point(.{ x = 3, y = 4 })
+    const mx = m match {
         Point(pt) => pt.x * pt.y
         Empty => 0
     }
-    const t: Tree(u8) = Tree(u8) { root = .{ meta = .{ key = 9, depth = 2 } } }
-    const sb: i32 = if s.inner.a { 0 } else { 1 }
+    const t = Tree(u8) { root = .{ meta = .{ key = 9, depth = 2 } } }
+    const sb = if s.inner.a { 0 } else { 1 }
     return sum(&p) + s.tag + mx + (t.root.meta.key as i32) + t.root.meta.depth + sb
 }

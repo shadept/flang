@@ -13,12 +13,12 @@ import std.option
 pub fn main() i32 {
     let d: Dict(u32, i32) = dict()
     defer d.deinit()
-    d.set(1u32, 10i32)
-    d.set(2u32, 20i32)
-    d.set(3u32, 30i32)
+    d.set(1, 10)
+    d.set(2, 20)
+    d.set(3, 30)
 
     // keys through filter + to_list, with a captured threshold
-    let min_key = 1u32
+    let min_key = 1
     let big = d.keys().filter { k => k > min_key }.to_list()
     defer big.deinit()
     if big.len != 2 {
@@ -26,8 +26,8 @@ pub fn main() i32 {
     }
 
     // values through map + fold
-    let scale = 2i32
-    let total = d.values().map { v => v * scale }.fold(0i32) { a, v => a + v }
+    let scale = 2
+    let total = d.values().map { v => v * scale }.fold(0) { a, v => a + v }
     if total != 120 {
         return 2
     }
