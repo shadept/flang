@@ -876,7 +876,7 @@ Lexer disambiguation: `?.` is a single token (safe member access) and always win
 
 **Implicit coercions.** These are the only conversions applied without `as`, and the list is closed to user types:
 
-- integer widening within one signedness (`i8` to `i64`), and unsigned into a strictly wider signed type (`u32` to `i64`). `bool` is not an integer and never widens: `inc(true)` against `inc(x: i32)` is **E2002**, and `true as i32` is how it is written;
+- integer widening within one signedness (`i8` to `i64`), and unsigned into a strictly wider signed type (`u32` to `i64`). `bool` is not an integer and never widens: `inc(true)` against `inc(x: i32)` is **E2011**, and `true as i32` is how it is written;
 - `f32` to `f64`;
 - `char` to `u8`;
 - `String` to `u8[]`. The reverse requires `as String`;

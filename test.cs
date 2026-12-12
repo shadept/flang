@@ -4,6 +4,7 @@
 #:property Nullable=enable
 #:property ImplicitUsings=enable
 
+using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -811,7 +812,7 @@ public class TestHarness
     // The compiler renders "severity[CODE]: message" lines.
     private static bool ContainsDiagnostic(string output, ExpectedDiagnostic expected)
     {
-        return output.Contains($"[{expected.Code}]", StringComparison.Ordinal)
+        return Regex.IsMatch(output, $@"(?m)^(error|warning|info)\[{expected.Code}\]")
             && (expected.MessageContains == null || output.Contains(expected.MessageContains, StringComparison.Ordinal));
     }
 
