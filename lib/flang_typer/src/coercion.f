@@ -205,22 +205,6 @@ pub fn try_string_to_byte_slice(
     return Some(simple(to))
 }
 
-// `Slice(u8) → String` - the inverse binary-compatible view cast. The
-// reference engine applies its rules in both directions; this pair keeps byte views and strings
-// interchangeable.
-pub fn try_byte_slice_to_string(
-    it: &TypeInterner,
-    from: Ty,
-    to: Ty,
-    reg: &NominalRegistry,
-) Coercion? {
-    let c = try_string_to_byte_slice(it, to, from, reg)
-    return c match {
-        Some(_) => Some(simple(to))
-        None => null
-    }
-}
-
 // Array decay rules. Four variants, distinguished by whether `from` is `Array` or `&Array` and
 // whether `to` is `Slice(T)` or `&T`.
 //   - `[T; N] → Slice(T)`

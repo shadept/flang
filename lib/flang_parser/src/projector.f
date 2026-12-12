@@ -4159,7 +4159,7 @@ fn slice_str(s: String, lo: usize, hi: usize) String {
     if hi > s.len {
         return s
     }
-    return slice_from_raw_parts(s.ptr + lo, hi - lo)
+    return s[lo..hi]
 }
 
 // Drop one leading and one trailing byte if they form a matching quote

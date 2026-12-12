@@ -820,10 +820,6 @@ fn try_coercion(self: &Engine, raw_from: Ty, raw_to: Ty) Coercion? {
             if r4.is_some() {
                 return r4
             }
-            let r10 = try_byte_slice_to_string(it, from, to, reg)
-            if r10.is_some() {
-                return r10
-            }
             let r5 = try_array_decay(it, from, to, reg)
             if r5.is_some() {
                 return r5
