@@ -57,6 +57,7 @@ if (string.IsNullOrEmpty(flang))
     ("compiler", []),
     ("stdlib/std", ["--stdlib-path", Path.Combine(root, "stdlib")]),
     ("examples/fan", []),
+    ("examples/herd", []),
 ];
 
 var results = new List<(string Name, bool Ok)>();

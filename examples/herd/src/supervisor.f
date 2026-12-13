@@ -1,0 +1,227 @@
+// Keeps one app running: starts it, passes on its output, and restarts it under its policy.
+
+import std.collections.ordered_dict
+import std.encoding.toml
+import std.encoding.value
+import std.io.stream
+import std.io.types
+import std.process
+import std.task
+import std.test
+import std.time.duration
+import std.time.stopwatch
+
+import herd.config
+
+// How long to wait before each restart. The wait starts at `first` and doubles up to `max`; an app
+// that stayed up for at least `stable` starts over from `first`.
+pub type Backoff = struct {
+    first: Duration
+    max: Duration
+    stable: Duration
+}
+
+pub fn default_backoff() Backoff {
+    return Backoff { first = seconds(1), max = seconds(60), stable = seconds(30) }
+}
+
+// Runs `app` until its restart policy lets it stay down, or until the calling scope is cancelled.
+// `emit` gets each line the app prints, and a `herd: ` line for each start, exit and restart.
+pub fn supervise(app: &App, backoff: Backoff, emit: fn(String)) {
+    let delay = backoff.first
+    loop {
+        const up = stopwatch()
+        const code = run_once(app, emit) ?? return
+        if !restarts(app.restart, code) {
+            emit_event(emit, $"exited with code {code}, staying down")
+            return
+        }
+        if up.elapsed() >= backoff.stable {
+            delay = backoff.first
+        }
+        emit_event(
+            emit,
+            $"exited with code {code}, restarting in {delay.total_milliseconds() as i64}ms",
+        )
+        if sleep(delay).await().is_err() {
+            return
+        }
+        delay = shorter(delay.mul(2), backoff.max)
+    }
+}
+
+// Runs the app once and returns its exit code: 127 when it could not start, null when the scope was
+// cancelled first.
+fn run_once(app: &App, emit: fn(String)) i32? {
+    let cmd = command("/bin/sh")
+    defer cmd.deinit()
+    cmd.arg("-c").arg(app.cmd).inherit_env().stdout_mode(Stdio.Pipe).stderr_mode(Stdio.Pipe)
+    cmd.cwd(app.cwd ?? ".")
+    app.env match {
+        Some(vars) => {
+            for v in vars.as_map().unwrap().iter() {
+                cmd.env(v.key.view(), v.value.as_string().unwrap())
+            }
+        }
+        None => {}
+    }
+    let child = cmd.spawn() match {
+        Ok(c) => move c
+        Err(_) => {
+            emit_event(emit, "could not start")
+            return Some(127)
+        }
+    }
+    defer child.deinit()
+    emit_event(emit, "started")
+    concurrent {
+        scope.launch { pump(child.stdout().unwrap(), emit) }
+        scope.launch { pump(child.stderr().unwrap(), emit) }
+    }
+    return child.await().ok()
+}
+
+// Passes each line of `s` to `emit` until the stream ends or the scope is cancelled.
+fn pump(s: move $S, emit: fn(String)) where S: ReadStream {
+    let lines = text(s, Encoding.Utf8)
+    defer lines.close()
+    loop {
+        const line = lines.read_line(64 * 1024, context.allocator).await() match {
+            Ok(Some(l)) => move l
+            _ => break
+        }
+        emit(line.view())
+        line.deinit()
+    }
+}
+
+fn restarts(policy: Restart, code: i32) bool {
+    return policy match {
+        Always => true
+        OnFailure => code != 0
+        Never => false
+    }
+}
+
+fn shorter(a: Duration, b: Duration) Duration {
+    return if a < b { a } else { b }
+}
+
+fn emit_event(emit: fn(String), msg: move OwnedString) {
+    const line = $"herd: {msg.view()}"
+    emit(line.view())
+    line.deinit()
+    msg.deinit()
+}
+
+fn emit_event(emit: fn(String), msg: String) {
+    emit_event(emit, from_view(msg))
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+// The lines `supervise` emits for the one app in `toml`, and when each `herd: started` came,
+// measured from the call.
+type Run = struct {
+    lines: List(OwnedString)
+    starts: List(Duration)
+}
+
+fn deinit(self: move Run) {
+    self.lines.deinit()
+    self.starts.deinit()
+}
+
+fn run_app(toml: String, backoff: Backoff, limit: Duration) Run {
+    let doc = parse_toml(toml).unwrap()
+    defer doc.deinit()
+    let apps = parse_apps(&doc).unwrap()
+    defer apps.deinit()
+    let run = Run { lines = list(8), starts = list(8) }
+    const clock = stopwatch()
+    const _finished = with_timeout(limit) {
+        supervise(&apps[0], backoff) { line =>
+            if line == "herd: started" {
+                run.starts.push(clock.elapsed())
+            }
+            run.lines.push(from_view(line))
+        }
+    }
+    return run
+}
+
+fn has_line(run: &Run, want: String) bool {
+    for &l in run.lines {
+        if l.view() == want {
+            return true
+        }
+    }
+    return false
+}
+
+fn quick() Backoff {
+    return Backoff { first = milliseconds(50), max = milliseconds(200), stable = seconds(10) }
+}
+
+test "an app that keeps crashing restarts with growing delays, up to the cap" {
+    let run = run_app("[app.crash]\ncmd = \"exit 1\"\n", quick(), milliseconds(900))
+    defer run.deinit()
+    assert_true(run.starts.len >= 5, "it was started again and again")
+    const s = &run.starts
+    assert_true(s[1] - s[0] >= milliseconds(50), "the first wait is the first delay")
+    assert_true(s[2] - s[1] >= milliseconds(100), "the second wait doubles")
+    assert_true(s[3] - s[2] >= milliseconds(200), "the third wait reaches the cap")
+    assert_true(s[4] - s[3] < milliseconds(300), "the fourth wait stays at the cap")
+    assert_true(
+        has_line(&run, "herd: exited with code 1, restarting in 100ms"),
+        "the event gives the wait",
+    )
+}
+
+test "an app that stayed up starts its backoff over" {
+    const backoff = Backoff {
+        first = milliseconds(50),
+        max = seconds(10),
+        stable = milliseconds(100),
+    }
+    let run = run_app("[app.slow]\ncmd = \"sleep 0.15; exit 1\"\n", backoff, milliseconds(700))
+    defer run.deinit()
+    assert_true(run.starts.len >= 3, "it was restarted")
+    assert_true(
+        !has_line(&run, "herd: exited with code 1, restarting in 100ms"),
+        "the wait never doubled",
+    )
+}
+
+test "restart = never leaves an app down, and on-failure a clean exit" {
+    let never = run_app("[app.once]\ncmd = \"exit 3\"\nrestart = \"never\"\n", quick(), seconds(5))
+    defer never.deinit()
+    assert_eq(never.starts.len, 1, "never: started once")
+    assert_true(has_line(&never, "herd: exited with code 3, staying down"), "never: stays down")
+    let clean = run_app("[app.done]\ncmd = \"exit 0\"\n", quick(), seconds(5))
+    defer clean.deinit()
+    assert_eq(clean.starts.len, 1, "on-failure: started once")
+    assert_true(
+        has_line(&clean, "herd: exited with code 0, staying down"),
+        "on-failure: stays down",
+    )
+}
+
+test "an app's stdout, stderr and env reach the lines" {
+    const toml = "[app.talk]\ncmd = \"echo out; echo err >&2; echo $GREETING\"\nrestart = \"never\"\nenv = { GREETING = \"hi\" }\n"
+    let run = run_app(toml, quick(), seconds(5))
+    defer run.deinit()
+    assert_true(has_line(&run, "out"), "stdout")
+    assert_true(has_line(&run, "err"), "stderr")
+    assert_true(has_line(&run, "hi"), "the env var")
+}
+
+test "a timeout cancels the app it is running" {
+    const clock = stopwatch()
+    let run = run_app("[app.stuck]\ncmd = \"exec sleep 10\"\n", quick(), milliseconds(200))
+    defer run.deinit()
+    assert_eq(run.starts.len, 1, "started once")
+    assert_true(clock.elapsed() < seconds(2), "it stopped at the timeout")
+}
