@@ -12,7 +12,13 @@
 //
 // Registrations are one-shot: each wait registers once, and a descriptor reports at most once per
 // registration. A registration the OS refuses counts as ready, so the operation's own syscall
-// reports why. A descriptor has at most one task waiting to read it and one waiting to write it.
+// reports why. A descriptor has at most one task waiting to read it and one waiting to write it,
+// unless the waits are shared: any number of shared waits in one direction, which one report wakes
+// together.
+//
+// There is one reactor per process, created at the first wait that needs it and never freed. Its
+// memory comes from the heap, not `context.allocator`: no caller's allocator is known to live as
+// long as the process, and its tables grow during waits made under different allocators.
 
 import std.allocator
 import std.collections.list
@@ -75,10 +81,16 @@ type Timer = struct {
     index: usize
 }
 
-// The waits armed on one descriptor.
+// The waits armed on one descriptor, by direction.
 type FdSlot = struct {
-    reader: &FdWait?
-    writer: &FdWait?
+    readers: List(&FdWait)
+    writers: List(&FdWait)
+}
+
+// Whether other waits may share a descriptor's direction with a wait.
+type Sharing = enum {
+    Exclusive
+    Shared
 }
 
 type Reactor = struct {
@@ -253,7 +265,14 @@ pub fn fd_wait(fd: i32, interest: Interest) FdWait {
 //
 // Panics if another task already waits on the descriptor in the same direction.
 pub fn __arm(self: &FdWait) {
-    reactor().arm(self)
+    reactor().arm(self, Sharing.Exclusive)
+}
+
+// Registers a wait that any number of tasks may hold on the descriptor in the same direction at
+// once: one report wakes them all. If the OS refuses the registration, the wait counts as fired at
+// once.
+pub fn __arm_shared(self: &FdWait) {
+    reactor().arm(self, Sharing.Shared)
 }
 
 // Takes back a wait that has not fired. Does nothing to one that has fired or was never armed.
@@ -353,23 +372,26 @@ fn reactor() &Reactor {
     }
 }
 
-fn arm(self: &Reactor, w: &FdWait) {
+fn arm(self: &Reactor, w: &FdWait, sharing: Sharing) {
     const fd = w.__fd
     if fd < 0 {
         w.__state = WaitState.Fired
         return
     }
     while self.slots.len <= fd as usize {
-        self.slots.push(FdSlot { reader = null, writer = null })
+        self.slots.push(FdSlot {
+            readers = list(0, heap_allocator()),
+            writers = list(0, heap_allocator()),
+        })
     }
     const slot = &self.slots[fd as usize]
-    const place = slot.place(w.__interest)
-    if place.*.is_some() {
+    const waits = slot.waits(w.__interest)
+    if sharing == Sharing.Exclusive and waits.len > 0 {
         panic("reactor: two tasks wait on one descriptor in the same direction")
     }
-    place.* = Some(w)
+    waits.push(w)
     if __flang_reactor_arm(self.fd, fd, slot.mask()) != 0 {
-        place.* = null
+        let _w = waits.pop()
         w.__state = WaitState.Fired
         return
     }
@@ -379,22 +401,27 @@ fn arm(self: &Reactor, w: &FdWait) {
 
 // The OS may still report the descriptor once; with no wait in the slot, the report is dropped.
 fn disarm(self: &Reactor, w: &FdWait) {
-    const place = self.slots[w.__fd as usize].place(w.__interest)
-    place.* = null
+    const waits = self.slots[w.__fd as usize].waits(w.__interest)
+    for i in 0..waits.len {
+        if waits[i] == w {
+            let _w = waits.remove_at(i)
+            break
+        }
+    }
     w.__state = WaitState.Idle
     self.armed = self.armed - 1
 }
 
-fn place(self: &FdSlot, interest: Interest) &Option(&FdWait) {
+fn waits(self: &FdSlot, interest: Interest) &List(&FdWait) {
     return interest match {
-        Read => &self.reader
-        Write => &self.writer
+        Read => &self.readers
+        Write => &self.writers
     }
 }
 
 fn mask(self: &FdSlot) i32 {
-    const r = if self.reader.is_some() { 1 } else { 0 }
-    const w = if self.writer.is_some() { 2 } else { 0 }
+    const r = if self.readers.len > 0 { 1 } else { 0 }
+    const w = if self.writers.len > 0 { 2 } else { 0 }
     return r | w
 }
 
@@ -432,24 +459,25 @@ fn dispatch(self: &Reactor, fd: i32, mask: i32) {
     }
     const slot = &self.slots[fd as usize]
     if (mask & 1) != 0 {
-        self.fire(&slot.reader)
+        self.fire(&slot.readers)
     }
     if (mask & 2) != 0 {
-        self.fire(&slot.writer)
+        self.fire(&slot.writers)
     }
     const rest = slot.mask()
     if rest != 0 and __flang_reactor_arm(self.fd, fd, rest) != 0 {
-        self.fire(&slot.reader)
-        self.fire(&slot.writer)
+        self.fire(&slot.readers)
+        self.fire(&slot.writers)
     }
 }
 
-fn fire(self: &Reactor, place: &Option(&FdWait)) {
-    const w = place.* ?? return
-    place.* = null
-    w.__state = WaitState.Fired
-    self.armed = self.armed - 1
-    w.__coroutine.wake()
+fn fire(self: &Reactor, waits: &List(&FdWait)) {
+    for w in waits.iter() {
+        w.__state = WaitState.Fired
+        self.armed = self.armed - 1
+        w.__coroutine.wake()
+    }
+    waits.clear()
 }
 
 // Wakes every timer whose deadline has passed, earliest first.

@@ -486,6 +486,18 @@ static int open_pipe(int fds[2], int parent_end) {
     return 0;
 }
 
+/* A program run from here starts with every signal at its default action and
+ * none blocked: exec keeps ignored dispositions and the blocked mask, and the
+ * parent may have changed both by waiting on signals. */
+static void reset_signals(void) {
+    struct sigaction dfl = {0};
+    dfl.sa_handler = SIG_DFL;
+    for (int s = 1; s < NSIG; s++) sigaction(s, &dfl, 0);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, 0);
+}
+
 static int32_t exit_code_of(int status) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
@@ -528,6 +540,7 @@ int __flang_proc_spawn(
 
     if (pid == 0) {
         /* Child */
+        reset_signals();
         if (cwd_z && chdir(cwd_z) != 0) _exit(127);
 
         int devnull = -1;

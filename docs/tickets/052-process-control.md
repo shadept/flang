@@ -77,12 +77,12 @@ No Linux-only or macOS-only signal is worth having today; one would follow the s
 
 ### 1.3 Semantics
 
-- **Claiming.** The first `wait_signal` for a signal takes it over for the rest of the process: its
+- **Taking over.** The first `wait_signal` for a signal takes it over for the rest of the process: its
   default action (usually ending the process) no longer happens.
 - **Delivery.** An arrival completes every wait parked on that signal. An arrival with no wait
   parked is kept, and completes the next wait. Arrivals between two waits count as one.
 - **Children start clean.** A spawned child starts with every signal at its default disposition
-  and none blocked, whatever the parent claimed. POSIX inherits blocked masks and ignored
+  and none blocked, whatever the parent took over. POSIX inherits blocked masks and ignored
   dispositions across `exec`, so the child resets both between `fork` and `exec`.
 - **Mechanism.** kqueue `EVFILT_SIGNAL` on macOS and `signalfd` on Linux, as RFC-049 §2 says, with
   the signal blocked from default delivery from the first wait. On Windows a console control
