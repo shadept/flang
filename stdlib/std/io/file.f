@@ -26,6 +26,7 @@ import std.io.reader
 import std.io.stream
 import std.io.types
 import std.io.writer
+import std.path
 import std.result
 import std.string
 import std.test
@@ -78,8 +79,8 @@ pub fn absolute_path(self: File, allocator: &Allocator) Result(OwnedString, IoEr
 }
 
 // Moves the file to `to`, replacing what is there. Both paths must be on one filesystem.
-pub fn rename(self: File, to: String) Result((), IoError) {
-    return raw_rename(self.path, to).map_err(io_error_from_fs)
+pub fn rename(self: File, to: PathLike) Result((), IoError) {
+    return raw_rename(self.path, to.path_str()).map_err(io_error_from_fs)
 }
 
 // Deletes the file, or a symlink itself, never its target. Fails on a directory.
@@ -104,18 +105,18 @@ pub fn stream(
 }
 
 // Opens the file at `path` as a binary stream: `file(path).stream(mode)`.
-pub fn open(path: String, mode: FileMode) Result(FileStream, IoError) {
-    return file(path).stream(mode)
+pub fn open(path: PathLike, mode: FileMode) Result(FileStream, IoError) {
+    return file(path.path_str()).stream(mode)
 }
 
 // Opens the file at `path` as text: `file(path).stream(mode, encoding, allocator)`.
 pub fn open(
-    path: String,
+    path: PathLike,
     mode: FileMode,
     encoding: Encoding,
     allocator: &Allocator = context.allocator,
 ) Result(Text(FileStream), IoError) {
-    return file(path).stream(mode, encoding, allocator)
+    return file(path.path_str()).stream(mode, encoding, allocator)
 }
 
 fn open_mode(mode: FileMode) i32 {

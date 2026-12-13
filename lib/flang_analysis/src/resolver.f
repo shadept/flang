@@ -108,7 +108,7 @@ pub fn resolve_import(ctx: &ResolveCtx, segs: String[]) OwnedString? {
     // Project rule: first segment is the project name.
     if segs.len > 1 and segs[0] == ctx.project_name.view() {
         let p = join_module_path(ctx.project_source_root.view(), segs, 1)
-        if exists(p.view()) {
+        if exists(p) {
             return Some(move p)
         }
         p.deinit()
@@ -119,7 +119,7 @@ pub fn resolve_import(ctx: &ResolveCtx, segs: String[]) OwnedString? {
         for &d in ctx.deps {
             if segs[0] == d.name.view() {
                 let p = join_module_path(d.root.view(), segs, 1)
-                if exists(p.view()) {
+                if exists(p) {
                     return Some(move p)
                 }
                 p.deinit()
@@ -129,13 +129,13 @@ pub fn resolve_import(ctx: &ResolveCtx, segs: String[]) OwnedString? {
 
     // Include rule: stdlib first, then the working directory.
     let p1 = join_module_path(ctx.stdlib_root.view(), segs, 0)
-    if exists(p1.view()) {
+    if exists(p1) {
         return Some(move p1)
     }
     p1.deinit()
 
     let p2 = join_module_path(ctx.cwd.view(), segs, 0)
-    if exists(p2.view()) {
+    if exists(p2) {
         return Some(move p2)
     }
     p2.deinit()

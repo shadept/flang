@@ -113,8 +113,8 @@ pub fn deinit(self: move Dir) {
 
 // Creates a single directory. Parents must already exist - use `create_dir_all` when they might
 // not. Errs with AlreadyExists if `path` is taken.
-pub fn create_dir(path: String) Result((), DirError) {
-    return raw_mkdir(path).map_err(to_dir_error)
+pub fn create_dir(path: PathLike) Result((), DirError) {
+    return raw_mkdir(path.path_str()).map_err(to_dir_error)
 }
 
 // Creates one directory, treating an existing one as success. An existing
@@ -138,21 +138,22 @@ fn ensure_dir(path: String) Result((), DirError) {
 // Creates `path` and every missing ancestor. Idempotent: an existing directory is success. Each
 // prefix is a view into `path`, so no per-component allocation happens - internal copies once, at
 // the syscall boundary.
-pub fn create_dir_all(path: String) Result((), DirError) {
-    if path.len == 0 {
+pub fn create_dir_all(path: PathLike) Result((), DirError) {
+    const text = path.path_str()
+    if text.len == 0 {
         return Err(DirError.InvalidArgument)
     }
 
     // Start at 1: index 0 is either a relative first character or the POSIX root, and neither is a
     // prefix worth creating.
     let i: usize = 1
-    while i < path.len {
-        if is_separator(path[i]) and !is_prefix_unbuildable(path, i) {
-            ensure_dir(path[..i])?
+    while i < text.len {
+        if is_separator(text[i]) and !is_prefix_unbuildable(text, i) {
+            ensure_dir(text[..i])?
         }
         i = i + 1
     }
-    return ensure_dir(path)
+    return ensure_dir(text)
 }
 
 // True for prefixes that cannot themselves be created: a repeated separator (`a//b`) and a Windows
@@ -196,7 +197,7 @@ pub fn app_dir(
 ) Result(Path, DirError) {
     let dir = user_base(kind, env, allocator) ?? return Err(DirError.NotFound)
     dir.push(app)
-    create_dir_all(dir.as_view()) match {
+    create_dir_all(dir) match {
         Ok(_) => {}
         Err(e) => {
             dir.deinit()
@@ -259,8 +260,8 @@ fn windows_var(kind: UserDir) String {
 
 // Deletes an empty directory. A populated one is NotEmpty - use `remove_dir_all` when the contents
 // are meant to go too.
-pub fn remove_dir(path: String) Result((), DirError) {
-    return raw_rmdir(path).map_err(to_dir_error)
+pub fn remove_dir(path: PathLike) Result((), DirError) {
+    return raw_rmdir(path.path_str()).map_err(to_dir_error)
 }
 
 // One entry scheduled for deletion. `path` is owned because the walk's own view dies on the next
@@ -280,7 +281,10 @@ pub fn deinit(self: move Doomed) {
 // The whole tree is collected before the first deletion: readdir behaviour while a directory is
 // being modified is implementation-defined. That costs one owned path per entry, which is the right
 // trade for a build directory and the wrong one for a filesystem root.
-pub fn remove_dir_all(path: String, allocator: &Allocator = context.allocator) Result((), DirError) {
+pub fn remove_dir_all(
+    path: PathLike,
+    allocator: &Allocator = context.allocator,
+) Result((), DirError) {
     let walk = walk_dir(path, allocator).map_err(to_dir_error)?
     defer walk.deinit()
 

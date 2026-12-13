@@ -825,7 +825,7 @@ pub fn write_generated(self: &AnalyzedProject) usize {
     for &e in self.generated.emitted {
         const path = generated_path(e.origin_path)
         defer path.deinit()
-        let f = open(path.view(), FileMode.Write) match {
+        let f = open(path, FileMode.Write) match {
             Ok(v) => move v
             Err(_) => continue
         }

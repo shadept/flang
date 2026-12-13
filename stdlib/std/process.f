@@ -36,6 +36,7 @@ import std.io.types
 import std.io.writer
 import std.mem
 import std.option
+import std.path
 import std.result
 import std.runtime.coro
 import std.runtime.reactor
@@ -163,9 +164,9 @@ pub fn args(self: &Command, items: String[]) &Command {
     return self
 }
 
-pub fn cwd(self: &Command, dir: String) &Command {
+pub fn cwd(self: &Command, dir: PathLike) &Command {
     // Frees a previously-set cwd, so a second call doesn't leak.
-    install(&self.__cwd, Some(from_view(dir, self.__allocator)))
+    install(&self.__cwd, Some(from_view(dir.path_str(), self.__allocator)))
     self.__has_cwd = true
     return self
 }

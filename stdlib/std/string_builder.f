@@ -23,7 +23,7 @@ pub type StringBuilder = struct {
 // Return the current contents as a String.
 // The returned String points into the builder's buffer and is only valid while the builder is alive
 // and not modified.
-pub fn as_view(sb: &StringBuilder) String {
+pub fn as_view(sb: StringBuilder) String {
     return .{ ptr = sb.mem.ptr, len = sb.len }
 }
 

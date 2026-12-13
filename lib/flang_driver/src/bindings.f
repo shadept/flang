@@ -266,7 +266,7 @@ fn file_hash(path: String) usize? {
 fn write_atomic(path: String, contents: String) bool {
     const tmp = $"{path}.tmp"
     defer tmp.deinit()
-    let f = open(tmp.view(), FileMode.Write) match {
+    let f = open(tmp, FileMode.Write) match {
         Ok(v) => move v
         Err(_) => return false
     }
@@ -275,5 +275,5 @@ fn write_atomic(path: String, contents: String) bool {
     if w.is_err() {
         return false
     }
-    return rename(tmp.view(), path).is_ok()
+    return rename(tmp, path).is_ok()
 }

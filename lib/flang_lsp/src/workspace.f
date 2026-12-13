@@ -120,7 +120,7 @@ pub fn project_dir_for(path: String) OwnedString? {
     let dir = parent_dir(path)
     while dir.len > 0 {
         const manifest = $"{dir}/flang.toml"
-        const hit = exists(manifest.view())
+        const hit = exists(manifest)
         manifest.deinit()
         if hit {
             return Some(from_view(dir))
@@ -381,10 +381,10 @@ test "catch-up sees edited sources, a new project file and a changed manifest" {
     defer tmp.deinit()
     const dir = $"{tmp.as_view()}/flang_lsp_catch_up"
     defer dir.deinit()
-    const _clean = remove_dir_all(dir.view())
+    const _clean = remove_dir_all(dir)
     const src_dir = $"{dir.view()}/src"
     defer src_dir.deinit()
-    const _made = create_dir_all(src_dir.view())
+    const _made = create_dir_all(src_dir)
     const manifest = "[project]\nname = \"t\"\n"
     const toml = $"{dir.view()}/flang.toml"
     defer toml.deinit()
@@ -436,5 +436,5 @@ test "catch-up sees edited sources, a new project file and a changed manifest" {
 
     put_file(toml.view(), "[project]\nname = \"u\"\n")
     assert_true(set_changed(&ws, 0), "an edited manifest changes the set")
-    const _done = remove_dir_all(dir.view())
+    const _done = remove_dir_all(dir)
 }

@@ -269,7 +269,7 @@ fn companion_c_files(source_paths: &List(OwnedString)) List(OwnedString) {
             continue
         }
         const c_path = $"{path[0..(path.len - 1)]}c"
-        if !exists(c_path.view()) {
+        if !exists(c_path) {
             c_path.deinit()
             continue
         }

@@ -34,18 +34,18 @@ import std.test
 
 // Fetches metadata for `path`. Follows symlinks - the reported kind is the target's kind, not the
 // link's.
-pub fn stat(path: String) Result(FileInfo, FsError) {
-    return raw_stat(path)
+pub fn stat(path: PathLike) Result(FileInfo, FsError) {
+    return raw_stat(path.path_str())
 }
 
 // Returns true iff `path` refers to an existing entry. Follows symlinks.
-pub fn exists(path: String) bool {
-    return raw_stat(path).is_ok()
+pub fn exists(path: PathLike) bool {
+    return raw_stat(path.path_str()).is_ok()
 }
 
 // Returns true iff `path` exists and is a directory. Follows symlinks.
-pub fn is_dir(path: String) bool {
-    const r = raw_stat(path)
+pub fn is_dir(path: PathLike) bool {
+    const r = raw_stat(path.path_str())
     return r match {
         Ok(info) => is_kind_dir(info.kind)
         Err(_) => false
@@ -53,8 +53,8 @@ pub fn is_dir(path: String) bool {
 }
 
 // Returns true iff `path` exists and is a regular file. Follows symlinks.
-pub fn is_file(path: String) bool {
-    const r = raw_stat(path)
+pub fn is_file(path: PathLike) bool {
+    const r = raw_stat(path.path_str())
     return r match {
         Ok(info) => info.kind match {
             File => true
@@ -67,8 +67,8 @@ pub fn is_file(path: String) bool {
 // Moves `from` to `to`, replacing `to` if it exists - on every platform. Both paths must be on the
 // same filesystem; crossing devices is an OS-level error here, not a silent copy. Works on files
 // and directories alike, which is why this is an fs operation rather than a file or dir one.
-pub fn rename(from: String, to: String) Result((), FsError) {
-    return raw_rename(from, to)
+pub fn rename(from: PathLike, to: PathLike) Result((), FsError) {
+    return raw_rename(from.path_str(), to.path_str())
 }
 
 // =============================================================================
@@ -157,11 +157,12 @@ pub type WalkIter = struct {
     done: bool
 }
 
-pub fn walk_dir(root: String, allocator: &Allocator = context.allocator) Result(WalkIter, FsError) {
-    const root_iter = raw_dir_open(root)?
+pub fn walk_dir(root: PathLike, allocator: &Allocator = context.allocator) Result(WalkIter, FsError) {
+    const root_text = root.path_str()
+    const root_iter = raw_dir_open(root_text)?
 
-    let sb = string_builder(root.len + 64, allocator)
-    sb.append(root)
+    let sb = string_builder(root_text.len + 64, allocator)
+    sb.append(root_text)
     // Strip a trailing separator so we always append "/" before segment names.
     if sb.len > 0 {
         const last: &u8 = sb.as_view().ptr + (sb.len - 1)
@@ -458,7 +459,7 @@ test "cwd is absolute and exists" {
     let p = c.unwrap()
     defer p.deinit()
     assert_true(p.is_absolute(), "absolute")
-    assert_true(is_dir(p.as_view()), "names a real directory")
+    assert_true(is_dir(p), "names a real directory")
 }
 
 test "temp_dir exists and has no trailing separator" {
@@ -466,7 +467,7 @@ test "temp_dir exists and has no trailing separator" {
     assert_true(t.is_ok(), "temp_dir succeeds")
     let p = t.unwrap()
     defer p.deinit()
-    assert_true(is_dir(p.as_view()), "names a real directory")
+    assert_true(is_dir(p), "names a real directory")
     const v = p.as_view()
     assert_true(v.len > 0 and !is_separator(v[v.len - 1]), "no trailing separator")
 }
@@ -479,7 +480,7 @@ test "to_absolute leaves an absolute path alone and roots a relative one" {
     let abs = abs_r.unwrap()
     defer abs.deinit()
     assert_true(abs.is_absolute(), "result is absolute")
-    assert_true(is_file(abs.as_view()), "still names the same file")
+    assert_true(is_file(abs), "still names the same file")
 
     const again = to_absolute(&abs)
     assert_true(again.is_ok(), "idempotent")

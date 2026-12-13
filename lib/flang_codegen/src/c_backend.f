@@ -312,7 +312,7 @@ pub fn compile(m: &IrModule, options: &BuildOptions) Result(BuildResult, BuildEr
     let objs_dir = objs_dir_for(options.output_path)
     defer objs_dir.deinit()
     if info.is_msvc() {
-        let _c = create_dir_all(objs_dir.view())
+        let _c = create_dir_all(objs_dir)
     }
 
     // 5. Build the argv and spawn the compiler.
@@ -329,7 +329,7 @@ pub fn compile(m: &IrModule, options: &BuildOptions) Result(BuildResult, BuildEr
     if spawn_r.is_err() {
         if !keep_c {
             remove_file_quiet(c_path_owned.view())
-            let _r = remove_dir_all(objs_dir.view())
+            let _r = remove_dir_all(objs_dir)
         }
         c_path_owned.deinit()
         return Err(spawn_r.unwrap_err())
@@ -341,14 +341,14 @@ pub fn compile(m: &IrModule, options: &BuildOptions) Result(BuildResult, BuildEr
         println(cc_out.as_view())
         if !keep_c {
             remove_file_quiet(c_path_owned.view())
-            let _r = remove_dir_all(objs_dir.view())
+            let _r = remove_dir_all(objs_dir)
         }
         c_path_owned.deinit()
         return Err(BuildError.CompilerFailed(exit_code))
     }
     const cc_ns = elapsed_ns(cc_start)
     if !keep_c {
-        let _r = remove_dir_all(objs_dir.view())
+        let _r = remove_dir_all(objs_dir)
     }
 
     // 6. Build the result. Retain the c_source_path if requested.

@@ -32,6 +32,25 @@ pub type Path = struct {
     __sb: StringBuilder
 }
 
+// Text that holds a path: `String`, `OwnedString` or `Path`. The text is a view into the argument,
+// valid until the argument changes or is released, so a function takes one only to use the path
+// while it runs.
+pub type PathLike = contract {
+    fn path_str(self: Self) String
+}
+
+pub fn path_str(self: String) String {
+    return self
+}
+
+pub fn path_str(self: OwnedString) String {
+    return self.view()
+}
+
+pub fn path_str(self: Path) String {
+    return self.as_view()
+}
+
 // =============================================================================
 // Separator helpers (platform-dependent)
 // =============================================================================
@@ -96,7 +115,7 @@ pub fn clone(self: &Path, allocator: &Allocator = context.allocator) Path {
 // Views
 // =============================================================================
 
-pub fn as_view(self: &Path) String {
+pub fn as_view(self: Path) String {
     return self.__sb.as_view()
 }
 
