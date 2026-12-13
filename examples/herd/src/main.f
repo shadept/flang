@@ -6,9 +6,10 @@
 // Each output line also goes to stdout as `name | line`, the names aligned and, on a terminal, each
 // in a color of its own. Each app also logs to `<name>.log` in herd's state directory
 // (`$XDG_STATE_HOME/herd`), one line per output line with the UTC time in front. Ctrl-C, a `kill`
-// or a closed terminal stops every app, then herd. Exits 1 when the config cannot be read, 2 on bad
-// usage.
+// or a closed terminal stops every app, then herd: each app is asked to stop, and killed if it is
+// still running once its grace period ends. Exits 1 when the config cannot be read, 2 on bad usage.
 
+import std.channel
 import std.encoding.toml
 import std.encoding.value
 import std.env
@@ -72,14 +73,16 @@ fn daemon(path: String) i32 {
     const output = if is_tty(STDOUT_FD) { Output.Colored } else { Output.Plain }
     let labels = labels_of(&apps, output)
     defer labels.deinit()
+    const stopping = channel()
+    defer stopping.deinit()
     const stopped = concurrent {
-        let tasks = list(2)
-        tasks.push(scope.spawn {
-            supervise_all(&apps, &labels, logs.as_view())
-            null
-        })
-        tasks.push(scope.spawn { wait_for_stop() })
-        race(tasks).unwrap()
+        const waiter = scope.spawn { wait_for_stop(&stopping) }
+        supervise_all(&apps, &labels, logs.as_view(), &stopping)
+        waiter.cancel()
+        waiter.await() match {
+            Ok(s) => s
+            Err(_) => null
+        }
     }
     stopped match {
         Some(s) => println($"herd: {stop_reason(s)}, stopped every app")
@@ -88,19 +91,21 @@ fn daemon(path: String) i32 {
     return 0
 }
 
-fn supervise_all(apps: &List(App), labels: &List(OwnedString), logs: String) {
+// Supervises every app until each has stopped for good, or until `stopping` closes and each has
+// stopped.
+fn supervise_all(apps: &List(App), labels: &List(OwnedString), logs: String, stopping: &Channel(())) {
     concurrent {
         for i in 0..apps.len {
             const app = &apps[i]
             const label = labels[i].view()
-            scope.launch { run_logged(app, label, logs) }
+            scope.launch { run_logged(app, label, logs, stopping) }
         }
     }
 }
 
-// Waits for a request to stop: Ctrl-C, a `kill`, or the terminal going away. Returns the signal
-// that asked, or null when the wait was cancelled first.
-fn wait_for_stop() Signal? {
+// Waits for a request to stop: Ctrl-C, a `kill`, or the terminal going away. Closes `stopping` and
+// returns the signal that asked, or returns null when the wait was cancelled first.
+fn wait_for_stop(stopping: &Channel(())) Signal? {
     const s = select {
         for v in [Signal.Interrupt, Signal.Terminate, Signal.Hangup] {
             on(wait_signal(v)) { v }
@@ -109,6 +114,7 @@ fn wait_for_stop() Signal? {
     if context.job.is_cancelled() {
         return null
     }
+    stopping.close()
     return Some(s)
 }
 
@@ -184,7 +190,7 @@ fn read_config(path: String) OwnedString? {
     }
 }
 
-fn run_logged(app: &App, label: String, logs: String) {
+fn run_logged(app: &App, label: String, logs: String, stopping: &Channel(())) {
     const path = $"{logs}/{app.name}.log"
     defer path.deinit()
     let log = open(path, FileMode.Append) match {
@@ -194,7 +200,7 @@ fn run_logged(app: &App, label: String, logs: String) {
             return
         }
     }
-    supervise(app, default_backoff()) { line =>
+    supervise(app, default_backoff(), stopping) { line =>
         println($"{label} {line}")
         write_log_line(&log, line)
     }

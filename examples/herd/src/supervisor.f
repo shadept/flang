@@ -1,5 +1,6 @@
 // Keeps one app running: starts it, passes on its output, and restarts it under its policy.
 
+import std.channel
 import std.collections.ordered_dict
 import std.encoding.toml
 import std.encoding.value
@@ -25,13 +26,14 @@ pub fn default_backoff() Backoff {
     return Backoff { first = seconds(1), max = seconds(60), stable = seconds(30) }
 }
 
-// Runs `app` until its restart policy lets it stay down, or until the calling scope is cancelled.
-// `emit` gets each line the app prints, and a `herd: ` line for each start, exit and restart.
-pub fn supervise(app: &App, backoff: Backoff, emit: fn(String)) {
+// Runs `app` until its restart policy lets it stay down, until `stopping` closes, which stops it
+// within its grace period, or until the calling scope is cancelled, which kills it. `emit` gets
+// each line the app prints, and a `herd: ` line for each start, exit and restart.
+pub fn supervise(app: &App, backoff: Backoff, stopping: &Channel(()), emit: fn(String)) {
     let delay = backoff.first
     loop {
         const up = stopwatch()
-        const code = run_once(app, emit) ?? return
+        const code = run_once(app, stopping, emit) ?? return
         if !restarts(app.restart, code) {
             emit_event(emit, $"exited with code {code}, staying down")
             return
@@ -43,16 +45,20 @@ pub fn supervise(app: &App, backoff: Backoff, emit: fn(String)) {
             emit,
             $"exited with code {code}, restarting in {delay.total_milliseconds() as i64}ms",
         )
-        if sleep(delay).await().is_err() {
+        const stop = select {
+            on(sleep(delay)) { r => r.is_err() }
+            on(stopping.recv()) { _ => true }
+        }
+        if stop {
             return
         }
         delay = shorter(delay.mul(2), backoff.max)
     }
 }
 
-// Runs the app once and returns its exit code: 127 when it could not start, null when the scope was
-// cancelled first.
-fn run_once(app: &App, emit: fn(String)) i32? {
+// Runs the app once and returns its exit code: 127 when it could not start, null when it was
+// stopped or the scope was cancelled first.
+fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
     let cmd = command("/bin/sh")
     defer cmd.deinit()
     cmd.arg("-c").arg(app.cmd).inherit_env().stdout_mode(Stdio.Pipe).stderr_mode(Stdio.Pipe)
@@ -74,11 +80,29 @@ fn run_once(app: &App, emit: fn(String)) i32? {
     }
     defer child.deinit()
     emit_event(emit, "started")
-    concurrent {
+    return concurrent {
         scope.launch { pump(child.stdout().unwrap(), emit) }
         scope.launch { pump(child.stderr().unwrap(), emit) }
+        const code = select {
+            on(&child) { r => r.ok() }
+            on(stopping.recv()) { _ => null }
+        }
+        if code.is_none() and !context.job.is_cancelled() {
+            stop(&child, app.grace_period, emit)
+        }
+        code
     }
-    return child.await().ok()
+}
+
+// Asks `child`'s unit to stop, waits up to `grace` for the child to exit, then kills whatever is
+// left.
+fn stop(child: &Child, grace: Duration, emit: fn(String)) {
+    let _asked = child.terminate()
+    const exited = with_timeout(grace) { child.await() }
+    if exited.is_none() {
+        emit_event(emit, "did not stop within its grace period, killing it")
+    }
+    let _killed = child.kill()
 }
 
 // Passes each line of `s` to `emit` until the stream ends or the scope is cancelled.
@@ -141,13 +165,22 @@ fn run_app(toml: String, backoff: Backoff, limit: Duration) Run {
     defer apps.deinit()
     let run = Run { lines = list(8), starts = list(8) }
     const clock = stopwatch()
-    const _finished = with_timeout(limit) {
-        supervise(&apps[0], backoff) { line =>
+    const stopping = channel()
+    defer stopping.deinit()
+    concurrent {
+        const timer = scope.spawn {
+            if sleep(limit).await().is_ok() {
+                stopping.close()
+            }
+        }
+        supervise(&apps[0], backoff, &stopping) { line =>
             if line == "herd: started" {
                 run.starts.push(clock.elapsed())
             }
             run.lines.push(from_view(line))
         }
+        timer.cancel()
+        let _timer = timer.await()
     }
     return run
 }
@@ -218,10 +251,44 @@ test "an app's stdout, stderr and env reach the lines" {
     assert_true(has_line(&run, "hi"), "the env var")
 }
 
-test "a timeout cancels the app it is running" {
+test "a stop request ends the app it is running" {
     const clock = stopwatch()
     let run = run_app("[app.stuck]\ncmd = \"exec sleep 10\"\n", quick(), milliseconds(200))
     defer run.deinit()
     assert_eq(run.starts.len, 1, "started once")
-    assert_true(clock.elapsed() < seconds(2), "it stopped at the timeout")
+    assert_true(clock.elapsed() < seconds(2), "it stopped at the request")
+}
+
+test "cancelling supervision kills an app at once, without its grace period" {
+    let doc = parse_toml("[app.stubborn]\ncmd = \"trap '' TERM; sleep 30 & wait\"\n").unwrap()
+    defer doc.deinit()
+    let apps = parse_apps(&doc).unwrap()
+    defer apps.deinit()
+    const stopping = channel()
+    defer stopping.deinit()
+    const clock = stopwatch()
+    const _finished = with_timeout(milliseconds(200)) {
+        supervise(&apps[0], quick(), &stopping) { _ => {} }
+    }
+    assert_true(clock.elapsed() < seconds(2), "it was killed at the cancel")
+}
+
+test "a cancelled app is asked to stop, and its last words still reach the lines" {
+    const toml = "[app.polite]\ncmd = \"trap 'echo bye; exit 0' TERM; echo up; sleep 30 & wait\"\n"
+    const clock = stopwatch()
+    let run = run_app(toml, quick(), milliseconds(300))
+    defer run.deinit()
+    assert_true(has_line(&run, "up"), "it ran")
+    assert_true(has_line(&run, "bye"), "it heard the request and its answer was passed on")
+    assert_true(clock.elapsed() < seconds(5), "it stopped without waiting out its grace period")
+}
+
+test "an app that ignores the request to stop is killed after its grace period" {
+    const toml = "[app.stubborn]\ncmd = \"trap '' TERM; echo up; sleep 30 & wait\"\ngrace_period = 1\n"
+    const clock = stopwatch()
+    let run = run_app(toml, quick(), milliseconds(300))
+    defer run.deinit()
+    assert_true(has_line(&run, "herd: did not stop within its grace period, killing it"), "killed")
+    assert_true(clock.elapsed() >= milliseconds(1300), "after the grace period")
+    assert_true(clock.elapsed() < seconds(5), "and not much later")
 }
