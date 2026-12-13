@@ -5,8 +5,9 @@
 //
 // Each output line also goes to stdout as `name | line`, the names aligned and, on a terminal, each
 // in a color of its own. Each app also logs to `<name>.log` in herd's state directory
-// (`$XDG_STATE_HOME/herd`), one line per output line with the UTC time in front. Exits 1 when the
-// config cannot be read, 2 on bad usage.
+// (`$XDG_STATE_HOME/herd`), one line per output line with the UTC time in front. Ctrl-C, a `kill`
+// or a closed terminal stops every app, then herd. Exits 1 when the config cannot be read, 2 on bad
+// usage.
 
 import std.encoding.toml
 import std.encoding.value
@@ -17,6 +18,7 @@ import std.io.fs
 import std.io.stream
 import std.io.writer
 import std.path
+import std.signal
 import std.string_builder
 import std.task
 import std.terminal
@@ -37,7 +39,8 @@ pub fn main() i32 {
     return daemon(if argv.len == 3 { argv[2] } else { "herd.toml" })
 }
 
-// Supervises every app in the config at `path` until each has stopped for good.
+// Supervises every app in the config at `path` until each has stopped for good, or until herd is
+// asked to stop.
 fn daemon(path: String) i32 {
     const text = read_config(path) ?? return 1
     defer text.deinit()
@@ -69,14 +72,52 @@ fn daemon(path: String) i32 {
     const output = if is_tty(STDOUT_FD) { Output.Colored } else { Output.Plain }
     let labels = labels_of(&apps, output)
     defer labels.deinit()
+    const stopped = concurrent {
+        let tasks = list(2)
+        tasks.push(scope.spawn {
+            supervise_all(&apps, &labels, logs.as_view())
+            null
+        })
+        tasks.push(scope.spawn { wait_for_stop() })
+        race(tasks).unwrap()
+    }
+    stopped match {
+        Some(s) => println($"herd: {stop_reason(s)}, stopped every app")
+        None => {}
+    }
+    return 0
+}
+
+fn supervise_all(apps: &List(App), labels: &List(OwnedString), logs: String) {
     concurrent {
         for i in 0..apps.len {
             const app = &apps[i]
             const label = labels[i].view()
-            scope.launch { run_logged(app, label, logs.as_view()) }
+            scope.launch { run_logged(app, label, logs) }
         }
     }
-    return 0
+}
+
+// Waits for a request to stop: Ctrl-C, a `kill`, or the terminal going away. Returns the signal
+// that asked, or null when the wait was cancelled first.
+fn wait_for_stop() Signal? {
+    const s = select {
+        for v in [Signal.Interrupt, Signal.Terminate, Signal.Hangup] {
+            on(wait_signal(v)) { v }
+        }
+    }
+    if context.job.is_cancelled() {
+        return null
+    }
+    return Some(s)
+}
+
+fn stop_reason(s: Signal) String {
+    return s match {
+        Interrupt => "interrupted"
+        Terminate => "terminated"
+        Hangup => "hung up"
+    }
 }
 
 type Output = enum {
