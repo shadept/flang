@@ -397,12 +397,12 @@ where F: #scoped fn(move Result(T, RecvError)) R {
     const ops = ArmOps {
         done = { p: &u8 => false },
         cancels = true,
-        withdraw = { p: &u8 => (p as &RecvArm(T, F, R)).withdraw() },
-        finish = { p: &u8, cancelled: bool => (p as &RecvArm(T, F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => (p as &RecvArm(T, R, F)).withdraw() },
+        finish = { p: &u8, cancelled: bool => (p as &RecvArm(T, R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(RecvArm(T, F, R)), align_of(RecvArm(T, F, R)), ops)
-    const a = arm.__record as &RecvArm(T, F, R)
-    arm.__fill(RecvArm(T, F, R) {
+    const arm = self.__wait(size_of(RecvArm(T, R, F)), align_of(RecvArm(T, R, F)), ops)
+    const a = arm.__record as &RecvArm(T, R, F)
+    arm.__fill(RecvArm(T, R, F) {
         waiter = RecvWaiter(T) {
             coroutine = current_coroutine().unwrap(),
             slot = &a.received,
@@ -452,12 +452,12 @@ where F: #scoped fn(move Result((), SendError(T))) R {
     const ops = ArmOps {
         done = { p: &u8 => false },
         cancels = true,
-        withdraw = { p: &u8 => (p as &SendArm(T, F, R)).withdraw() },
-        finish = { p: &u8, cancelled: bool => (p as &SendArm(T, F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => (p as &SendArm(T, R, F)).withdraw() },
+        finish = { p: &u8, cancelled: bool => (p as &SendArm(T, R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(SendArm(T, F, R)), align_of(SendArm(T, F, R)), ops)
-    const a = arm.__record as &SendArm(T, F, R)
-    arm.__fill(SendArm(T, F, R) {
+    const arm = self.__wait(size_of(SendArm(T, R, F)), align_of(SendArm(T, R, F)), ops)
+    const a = arm.__record as &SendArm(T, R, F)
+    arm.__fill(SendArm(T, R, F) {
         waiter = SendWaiter(T) {
             coroutine = current_coroutine().unwrap(),
             value = &a.value,
@@ -474,7 +474,7 @@ where F: #scoped fn(move Result((), SendError(T))) R {
 }
 
 // RecvArm is a select's arm waiting to receive.
-type RecvArm(T, F, R) = struct {
+type RecvArm(T, R, F: fn(move Result(T, RecvError)) R) = struct {
     waiter: RecvWaiter(T)
     received: T?
     channel: &Channel(T)
@@ -483,7 +483,7 @@ type RecvArm(T, F, R) = struct {
 }
 
 // SendArm is a select's arm waiting to send.
-type SendArm(T, F, R) = struct {
+type SendArm(T, R, F: fn(move Result((), SendError(T))) R) = struct {
     waiter: SendWaiter(T)
     // The value being sent, until a receiver takes it; the waiter only points at it.
     value: T?
@@ -492,17 +492,17 @@ type SendArm(T, F, R) = struct {
     out: &Option(R)
 }
 
-fn withdraw(self: &RecvArm($T, $F, $R)) {
+fn withdraw(self: &RecvArm($T, $R, $F)) {
     remove_receiver(&self.channel.__state[0], &self.waiter)
 }
 
-fn finish(self: &RecvArm($T, $F, $R), cancelled: bool) where F: fn(move Result(T, RecvError)) R {
+fn finish(self: &RecvArm($T, $R, $F), cancelled: bool) {
     remove_receiver(&self.channel.__state[0], &self.waiter)
     const outcome = self.outcome(cancelled)
     leak(replace(self.out, Some(self.handler(outcome))))
 }
 
-fn outcome(self: &RecvArm($T, $F, $R), cancelled: bool) Result(T, RecvError) {
+fn outcome(self: &RecvArm($T, $R, $F), cancelled: bool) Result(T, RecvError) {
     if cancelled {
         return Err(RecvError.Cancelled)
     }
@@ -513,19 +513,18 @@ fn outcome(self: &RecvArm($T, $F, $R), cancelled: bool) Result(T, RecvError) {
     }
 }
 
-fn withdraw(self: &SendArm($T, $F, $R)) {
+fn withdraw(self: &SendArm($T, $R, $F)) {
     remove_sender(&self.channel.__state[0], &self.waiter)
     release(replace(self.waiter.value, null))
 }
 
-fn finish(self: &SendArm($T, $F, $R), cancelled: bool)
-where F: fn(move Result((), SendError(T))) R {
+fn finish(self: &SendArm($T, $R, $F), cancelled: bool) {
     remove_sender(&self.channel.__state[0], &self.waiter)
     const outcome = self.outcome(cancelled)
     leak(replace(self.out, Some(self.handler(outcome))))
 }
 
-fn outcome(self: &SendArm($T, $F, $R), cancelled: bool) Result((), SendError(T)) {
+fn outcome(self: &SendArm($T, $R, $F), cancelled: bool) Result((), SendError(T)) {
     if cancelled {
         return Err(SendError.Cancelled(replace(self.waiter.value, null).unwrap()))
     }

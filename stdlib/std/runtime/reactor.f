@@ -188,14 +188,14 @@ where F: #scoped fn(move Result((), Cancelled)) R {
         return
     }
     const ops = ArmOps {
-        done = { p: &u8 => (p as &ReadyArm(F, R)).wait.__fired() },
+        done = { p: &u8 => (p as &ReadyArm(R, F)).wait.__fired() },
         cancels = true,
-        withdraw = { p: &u8 => (p as &ReadyArm(F, R)).wait.__disarm() },
-        finish = { p: &u8, cancelled: bool => (p as &ReadyArm(F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => (p as &ReadyArm(R, F)).wait.__disarm() },
+        finish = { p: &u8, cancelled: bool => (p as &ReadyArm(R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(ReadyArm(F, R)), align_of(ReadyArm(F, R)), ops)
-    const a = arm.__record as &ReadyArm(F, R)
-    arm.__fill(ReadyArm(F, R) {
+    const arm = self.__wait(size_of(ReadyArm(R, F)), align_of(ReadyArm(R, F)), ops)
+    const a = arm.__record as &ReadyArm(R, F)
+    arm.__fill(ReadyArm(R, F) {
         wait = fd_wait(op.__fd, op.__interest),
         handler = move handler,
         out = self.__result,
@@ -226,14 +226,14 @@ where F: #scoped fn(move Result((), Cancelled)) R {
         return
     }
     const ops = ArmOps {
-        done = { p: &u8 => (p as &SleepArm(F, R)).timer.state == WaitState.Fired },
+        done = { p: &u8 => (p as &SleepArm(R, F)).timer.state == WaitState.Fired },
         cancels = true,
-        withdraw = { p: &u8 => reactor().remove_timer(&(p as &SleepArm(F, R)).timer) },
-        finish = { p: &u8, cancelled: bool => (p as &SleepArm(F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => reactor().remove_timer(&(p as &SleepArm(R, F)).timer) },
+        finish = { p: &u8, cancelled: bool => (p as &SleepArm(R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(SleepArm(F, R)), align_of(SleepArm(F, R)), ops)
-    const a = arm.__record as &SleepArm(F, R)
-    arm.__fill(SleepArm(F, R) { timer = timer(ns), handler = move handler, out = self.__result })
+    const arm = self.__wait(size_of(SleepArm(R, F)), align_of(SleepArm(R, F)), ops)
+    const a = arm.__record as &SleepArm(R, F)
+    arm.__fill(SleepArm(R, F) { timer = timer(ns), handler = move handler, out = self.__result })
     reactor().add_timer(&a.timer)
 }
 
@@ -282,26 +282,26 @@ pub fn __run_until_idle() {
 }
 
 // ReadyArm is a select's arm waiting for a descriptor.
-type ReadyArm(F, R) = struct {
+type ReadyArm(R, F: fn(move Result((), Cancelled)) R) = struct {
     wait: FdWait
     handler: F
     out: &Option(R)
 }
 
-fn finish(self: &ReadyArm($F, $R), cancelled: bool) where F: fn(move Result((), Cancelled)) R {
+fn finish(self: &ReadyArm($R, $F), cancelled: bool) {
     self.wait.__disarm()
     const outcome: Result((), Cancelled) = if cancelled { Err(Cancelled {}) } else { Ok(()) }
     leak(replace(self.out, Some(self.handler(outcome))))
 }
 
 // SleepArm is a select's arm waiting for a deadline.
-type SleepArm(F, R) = struct {
+type SleepArm(R, F: fn(move Result((), Cancelled)) R) = struct {
     timer: Timer
     handler: F
     out: &Option(R)
 }
 
-fn finish(self: &SleepArm($F, $R), cancelled: bool) where F: fn(move Result((), Cancelled)) R {
+fn finish(self: &SleepArm($R, $F), cancelled: bool) {
     reactor().remove_timer(&self.timer)
     const outcome: Result((), Cancelled) = if cancelled { Err(Cancelled {}) } else { Ok(()) }
     leak(replace(self.out, Some(self.handler(outcome))))

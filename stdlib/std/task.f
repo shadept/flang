@@ -179,7 +179,7 @@ type Starter = struct {
 
 // TaskSlot holds a spawned task's job and function and, once it has run, its result. `temp` is the
 // allocator over the task's own arena, which holds the slot.
-type TaskSlot(T, F) = struct {
+type TaskSlot(T, F: fn() T) = struct {
     job: Job
     temp: Allocator
     body: F
@@ -187,14 +187,14 @@ type TaskSlot(T, F) = struct {
 }
 
 // LaunchSlot holds a launched task's function and the allocator over its arena.
-type LaunchSlot(F) = struct {
+type LaunchSlot(F: fn()) = struct {
     temp: Allocator
     body: F
 }
 
 // ValueTaskSlot is a TaskSlot whose function takes `value`, moved in when the task is spawned and
 // out when it runs.
-type ValueTaskSlot(T, A, F) = struct {
+type ValueTaskSlot(T, A, F: fn(move A) T) = struct {
     job: Job
     temp: Allocator
     value: A?
@@ -204,7 +204,7 @@ type ValueTaskSlot(T, A, F) = struct {
 
 // ValueLaunchSlot is a LaunchSlot whose function takes `value`, moved in when the task is launched
 // and out when it runs.
-type ValueLaunchSlot(A, F) = struct {
+type ValueLaunchSlot(A, F: fn(move A)) = struct {
     temp: Allocator
     value: A?
     body: F
@@ -212,7 +212,7 @@ type ValueLaunchSlot(A, F) = struct {
 
 // RootSlot holds the body of an outermost scope until the coroutine running it takes it, and then
 // its value.
-type RootSlot(F, R) = struct {
+type RootSlot(R, F: owned fn(&Scope) R) = struct {
     start: Start
     max_concurrency: usize?
     body: Option(F)
@@ -291,12 +291,12 @@ fn enter(start: Start, max_concurrency: usize?, body: move $F) R where F: owned 
     if current_coroutine().is_some() {
         return run_scope(start, max_concurrency, body)
     }
-    let root: RootSlot(F, R)
+    let root: RootSlot(R, F)
     root.start = start
     root.max_concurrency = max_concurrency
     leak(replace(&root.body, Some(move body)))
     const entry: fn(&u8) = { p: &u8 =>
-        const r = p as &RootSlot(F, R)
+        const r = p as &RootSlot(R, F)
         leak(replace(
             &r.result,
             Some(run_scope(r.start, r.max_concurrency, replace(&r.body, null).unwrap())),
@@ -445,26 +445,26 @@ fn begin(self: &Scope, start: Start, i: u32, result: &Option($T)) Task(T) {
 fn drop_nothing(slot: &u8) {}
 
 // The task slot holds its function by value, copied out of the frame that wrote it (RFC-048).
-fn run_spawned(slot: &TaskSlot($T, $F)) where F: fn() T {
+fn run_spawned(slot: &TaskSlot($T, $F)) {
     context(job = &slot.job, temp_allocator = &slot.temp) {
         leak(replace(&slot.result, Some(slot.body())))
     }
 }
 
-fn run_spawned_with(slot: &ValueTaskSlot($T, $A, $F)) where F: fn(move A) T {
+fn run_spawned_with(slot: &ValueTaskSlot($T, $A, $F)) {
     context(job = &slot.job, temp_allocator = &slot.temp) {
         const value = replace(&slot.value, null).unwrap()
         leak(replace(&slot.result, Some(slot.body(value))))
     }
 }
 
-fn run_launched(slot: &LaunchSlot($F)) where F: fn() {
+fn run_launched(slot: &LaunchSlot($F)) {
     context(temp_allocator = &slot.temp) {
         slot.body()
     }
 }
 
-fn run_launched_with(slot: &ValueLaunchSlot($A, $F)) where F: fn(move A) {
+fn run_launched_with(slot: &ValueLaunchSlot($A, $F)) {
     context(temp_allocator = &slot.temp) {
         const value = replace(&slot.value, null).unwrap()
         slot.body(value)
@@ -742,13 +742,13 @@ pub fn op_call(self: &Selector($R), task: &Task($T), handler: move $F) where F: 
         return
     }
     const ops = ArmOps {
-        done = { p: &u8 => (p as &TaskArm(F, R)).done() },
+        done = { p: &u8 => (p as &TaskArm(R, F)).done() },
         cancels = false,
-        withdraw = { p: &u8 => (p as &TaskArm(F, R)).withdraw() },
-        finish = { p: &u8, cancelled: bool => (p as &TaskArm(F, R)).finish() },
+        withdraw = { p: &u8 => (p as &TaskArm(R, F)).withdraw() },
+        finish = { p: &u8, cancelled: bool => (p as &TaskArm(R, F)).finish() },
     }
-    const arm = self.__wait(size_of(TaskArm(F, R)), align_of(TaskArm(F, R)), ops)
-    arm.__fill(TaskArm(F, R) { index = task.__index, handler = move handler, out = self.__result })
+    const arm = self.__wait(size_of(TaskArm(R, F)), align_of(TaskArm(R, F)), ops)
+    arm.__fill(TaskArm(R, F) { index = task.__index, handler = move handler, out = self.__result })
     r.awaiter = current_coroutine()
 }
 
@@ -814,21 +814,21 @@ pub fn __win(self: &Arm) bool {
 }
 
 // TaskArm is a select's arm waiting for a task to finish.
-type TaskArm(F, R) = struct {
+type TaskArm(R, F: fn() R) = struct {
     index: u32
     handler: F
     out: &Option(R)
 }
 
-fn done(self: &TaskArm($F, $R)) bool {
+fn done(self: &TaskArm($R, $F)) bool {
     return task_record(self.index).status == TaskStatus.Done
 }
 
-fn withdraw(self: &TaskArm($F, $R)) {
+fn withdraw(self: &TaskArm($R, $F)) {
     task_record(self.index).awaiter = null
 }
 
-fn finish(self: &TaskArm($F, $R)) where F: fn() R {
+fn finish(self: &TaskArm($R, $F)) {
     task_record(self.index).awaiter = null
     leak(replace(self.out, Some(self.handler())))
 }

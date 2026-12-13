@@ -238,14 +238,14 @@ where S: ReadStream, F: #scoped fn(move Result(usize, IoError)) R {
         None => {}
     }
     const ops = ArmOps {
-        done = { p: &u8 => (p as &ReadArm(S, F, R)).attempt() },
+        done = { p: &u8 => (p as &ReadArm(S, R, F)).attempt() },
         cancels = true,
-        withdraw = { p: &u8 => (p as &ReadArm(S, F, R)).wait.__disarm() },
-        finish = { p: &u8, cancelled: bool => (p as &ReadArm(S, F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => (p as &ReadArm(S, R, F)).wait.__disarm() },
+        finish = { p: &u8, cancelled: bool => (p as &ReadArm(S, R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(ReadArm(S, F, R)), align_of(ReadArm(S, F, R)), ops)
-    const a = arm.__record as &ReadArm(S, F, R)
-    arm.__fill(ReadArm(S, F, R) {
+    const arm = self.__wait(size_of(ReadArm(S, R, F)), align_of(ReadArm(S, R, F)), ops)
+    const a = arm.__record as &ReadArm(S, R, F)
+    arm.__fill(ReadArm(S, R, F) {
         stream = op.__stream,
         buf = op.__buf,
         wait = fd_wait(op.__stream.fd(), Interest.Read),
@@ -283,14 +283,14 @@ where S: WriteStream, F: #scoped fn(move Result(usize, IoError)) R {
         None => {}
     }
     const ops = ArmOps {
-        done = { p: &u8 => (p as &WriteArm(S, F, R)).attempt() },
+        done = { p: &u8 => (p as &WriteArm(S, R, F)).attempt() },
         cancels = true,
-        withdraw = { p: &u8 => (p as &WriteArm(S, F, R)).wait.__disarm() },
-        finish = { p: &u8, cancelled: bool => (p as &WriteArm(S, F, R)).finish(cancelled) },
+        withdraw = { p: &u8 => (p as &WriteArm(S, R, F)).wait.__disarm() },
+        finish = { p: &u8, cancelled: bool => (p as &WriteArm(S, R, F)).finish(cancelled) },
     }
-    const arm = self.__wait(size_of(WriteArm(S, F, R)), align_of(WriteArm(S, F, R)), ops)
-    const a = arm.__record as &WriteArm(S, F, R)
-    arm.__fill(WriteArm(S, F, R) {
+    const arm = self.__wait(size_of(WriteArm(S, R, F)), align_of(WriteArm(S, R, F)), ops)
+    const a = arm.__record as &WriteArm(S, R, F)
+    arm.__fill(WriteArm(S, R, F) {
         stream = op.__stream,
         data = op.__data,
         wait = fd_wait(op.__stream.fd(), Interest.Write),
@@ -302,7 +302,7 @@ where S: WriteStream, F: #scoped fn(move Result(usize, IoError)) R {
 }
 
 // ReadArm is a select's arm waiting to read.
-type ReadArm(S, F, R) = struct {
+type ReadArm(S: ReadStream, R, F: fn(move Result(usize, IoError)) R) = struct {
     stream: &S
     buf: u8[]
     wait: FdWait
@@ -313,7 +313,7 @@ type ReadArm(S, F, R) = struct {
 }
 
 // WriteArm is a select's arm waiting to write.
-type WriteArm(S, F, R) = struct {
+type WriteArm(S: WriteStream, R, F: fn(move Result(usize, IoError)) R) = struct {
     stream: &S
     data: u8[]
     wait: FdWait
@@ -325,7 +325,7 @@ type WriteArm(S, F, R) = struct {
 
 // Once the descriptor has reported ready, reads, and returns whether the read completed. One that
 // would still wait arms the wait again.
-fn attempt(self: &ReadArm($S, $F, $R)) bool where S: ReadStream {
+fn attempt(self: &ReadArm($S, $R, $F)) bool {
     if !self.wait.__fired() {
         return false
     }
@@ -342,7 +342,7 @@ fn attempt(self: &ReadArm($S, $F, $R)) bool where S: ReadStream {
     return true
 }
 
-fn attempt(self: &WriteArm($S, $F, $R)) bool where S: WriteStream {
+fn attempt(self: &WriteArm($S, $R, $F)) bool {
     if !self.wait.__fired() {
         return false
     }
@@ -359,13 +359,13 @@ fn attempt(self: &WriteArm($S, $F, $R)) bool where S: WriteStream {
     return true
 }
 
-fn finish(self: &ReadArm($S, $F, $R), cancelled: bool) where F: fn(move Result(usize, IoError)) R {
+fn finish(self: &ReadArm($S, $R, $F), cancelled: bool) {
     self.wait.__disarm()
     const outcome = if cancelled { Err(IoError.Cancelled) } else { self.result.unwrap() }
     leak(replace(self.out, Some(self.handler(outcome))))
 }
 
-fn finish(self: &WriteArm($S, $F, $R), cancelled: bool) where F: fn(move Result(usize, IoError)) R {
+fn finish(self: &WriteArm($S, $R, $F), cancelled: bool) {
     self.wait.__disarm()
     const outcome = if cancelled { Err(IoError.Cancelled) } else { self.result.unwrap() }
     leak(replace(self.out, Some(self.handler(outcome))))
