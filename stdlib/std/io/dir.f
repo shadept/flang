@@ -16,6 +16,7 @@
 
 import std.allocator
 import std.collections.list
+import std.env
 import std.io.fs
 import std.io.internal.fs
 import std.io.types
@@ -164,6 +165,92 @@ fn is_prefix_unbuildable(p: String, i: usize) bool {
         return true
     }
     return i == 2 and p[1] == ':'
+}
+
+// =============================================================================
+// Per-user app directories
+// =============================================================================
+
+// The kind of per-user data a directory holds, after the XDG Base Directory specification.
+pub type UserDir = enum {
+    // Settings the user edits.
+    Config
+    // Data the app keeps that the user would carry to another machine.
+    Data
+    // Data the app keeps between runs that is not worth carrying: logs, history, recent files.
+    State
+    // Data the app can rebuild.
+    Cache
+}
+
+// Returns the directory where `app` keeps its `kind` of data, creating it and its parents when
+// missing. On POSIX the base is the XDG Base Directory variable for `kind`, or the specification's
+// default under `$HOME` when that variable is unset, empty or relative. On Windows it is
+// `%APPDATA%` for Config and Data, and `%LOCALAPPDATA%` for State and Cache.
+//
+// Errs with NotFound when the environment holds no base directory.
+pub fn app_dir(
+    kind: UserDir,
+    app: String,
+    allocator: &Allocator = context.allocator,
+) Result(Path, DirError) {
+    let dir = user_base(kind, env, allocator) ?? return Err(DirError.NotFound)
+    dir.push(app)
+    create_dir_all(dir.as_view()) match {
+        Ok(_) => {}
+        Err(e) => {
+            dir.deinit()
+            return Err(e)
+        }
+    }
+    return Ok(dir)
+}
+
+fn user_base(kind: UserDir, lookup: fn(String) String?, allocator: &Allocator) Path? {
+    #if platform.os == "windows" {
+        const base = lookup(windows_var(kind)) ?? ""
+        if base.len == 0 {
+            return null
+        }
+        return Some(path(base, allocator))
+    } else {
+        const set = lookup(xdg_var(kind)) ?? ""
+        if set.starts_with("/") {
+            return Some(path(set, allocator))
+        }
+        const home = lookup("HOME") ?? ""
+        if home.len == 0 {
+            return null
+        }
+        let p = path(home, allocator)
+        p.push(xdg_default(kind))
+        return Some(move p)
+    }
+}
+
+fn xdg_var(kind: UserDir) String {
+    return kind match {
+        Config => "XDG_CONFIG_HOME"
+        Data => "XDG_DATA_HOME"
+        State => "XDG_STATE_HOME"
+        Cache => "XDG_CACHE_HOME"
+    }
+}
+
+fn xdg_default(kind: UserDir) String {
+    return kind match {
+        Config => ".config"
+        Data => ".local/share"
+        State => ".local/state"
+        Cache => ".cache"
+    }
+}
+
+fn windows_var(kind: UserDir) String {
+    return kind match {
+        Config | Data => "APPDATA"
+        State | Cache => "LOCALAPPDATA"
+    }
 }
 
 // =============================================================================
@@ -386,4 +473,47 @@ test "open_dir on a missing path is NotFound" {
     const r = open_dir("build/dir_test_definitely_missing")
     assert_true(r.is_err(), "fails")
     assert_true(r.unwrap_err() match { NotFound => true, _ => false }, "NotFound")
+}
+
+fn fake_env(key: String) String? {
+    return key match {
+        "HOME" => Some("/home/u")
+        "XDG_STATE_HOME" => Some("/state")
+        "XDG_CACHE_HOME" => Some("cache")
+        "XDG_CONFIG_HOME" => Some("")
+        "LOCALAPPDATA" => Some("C:\\Users\\u\\AppData\\Local")
+        _ => null
+    }
+}
+
+fn base_of(kind: UserDir, lookup: fn(String) String?) OwnedString {
+    const p = user_base(kind, lookup, context.allocator) ?? return from_view("none")
+    defer p.deinit()
+    return from_view(p.as_view())
+}
+
+fn assert_base(kind: UserDir, want: String) {
+    const got = base_of(kind, fake_env)
+    defer got.deinit()
+    assert_true(got.view() == want, want)
+}
+
+#if platform.os != "windows" {
+    test "a user dir comes from its XDG variable, or from the default under HOME" {
+        assert_base(UserDir.State, "/state")
+        assert_base(UserDir.Data, "/home/u/.local/share")
+        assert_base(UserDir.Cache, "/home/u/.cache")
+        assert_base(UserDir.Config, "/home/u/.config")
+    }
+
+    test "with no HOME and no absolute XDG variable there is no user dir" {
+        const got = base_of(UserDir.Data) { _key => null }
+        defer got.deinit()
+        assert_true(got.view() == "none", "no base directory")
+    }
+} else {
+    test "a user dir comes from APPDATA or LOCALAPPDATA" {
+        assert_base(UserDir.State, "C:\\Users\\u\\AppData\\Local")
+        assert_base(UserDir.Config, "none")
+    }
 }
