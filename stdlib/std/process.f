@@ -10,8 +10,13 @@
 //   const exit = child.await().unwrap()
 //
 // `child.await()` waits for the child to exit: inside a concurrent scope it parks the task, and
-// once the scope is cancelled it kills the child and returns `Err(ProcessError.Cancelled)`; outside
-// every scope it blocks the thread.
+// once the scope is cancelled it kills the child's unit and returns `Err(ProcessError.Cancelled)`;
+// outside every scope it blocks the thread. `on(&child)` waits for the exit as a `select` arm.
+//
+// A child is a unit: the child and every process it starts, transitively. `terminate` asks the unit
+// to stop, and `kill` ends it; releasing a child that still runs kills the unit. A graceful stop is
+// `terminate`, then `with_timeout(grace) { child.await() }`, then `kill`. On POSIX, a process that
+// daemonizes leaves the unit, and so does one that outlives the child.
 //
 // Stdio:
 //   By default stdin/stdout/stderr are Inherited from the parent. Switch
@@ -116,7 +121,13 @@ pub type ChildStdin = struct { owned __fd: i32 }
 #foreign fn __flang_proc_wait(handle: usize, out_exit: &i32, out_err: &i32) i32
 #foreign fn __flang_proc_try_wait(handle: usize, out_exit: &i32, out_err: &i32) i32
 #foreign fn __flang_proc_exit_fd(handle: usize) i32
-#foreign fn __flang_proc_kill(handle: usize, out_err: &i32) i32
+#if platform.os == "windows" {
+    #foreign fn __flang_proc_kill(handle: usize, out_err: &i32) i32
+}
+#if platform.os != "windows" {
+    #foreign fn __flang_proc_signal(pid: i32, signo: i32) i32
+    #foreign fn __flang_proc_table(out: &ProcessEntry, cap: i32) i32
+}
 #foreign fn __flang_proc_release(handle: usize)
 
 #foreign fn __flang_proc_close_fd(fd: i32)
@@ -289,7 +300,7 @@ pub fn spawn(self: &Command) Result(Child, ProcessError) {
 // Waits for the child to exit, and returns its exit code, or 128 plus the signal number for a child
 // a signal ended. Once it has exited, returns the same code again. It first closes the child's
 // stdin pipe, if still held, so a child reading it sees the end. When the scope is cancelled, kills
-// and reaps the child and fails with `Cancelled`.
+// the child's unit, reaps the child and fails with `Cancelled`.
 pub fn await(self: &Child) Result(i32, ProcessError) {
     if self.__finished {
         return Ok(self.__exit_code)
@@ -329,14 +340,206 @@ fn wait_for_exit(self: &Child) Result(i32, ProcessError) {
     return r
 }
 
-// Terminates the child. Does not wait: `await` or `deinit` reaps it.
-pub fn kill(self: &Child) Result((), ProcessError) {
-    let err: i32 = 0
-    const status = __flang_proc_kill(self.__handle, &err)
-    if status != 0 {
-        return Err(err as ProcessError)
+// Registers a select arm that wins once the child exits. Its handler takes what `child.await()`
+// would return; unlike `await`, the arm leaves the stdin pipe open.
+pub fn op_call(self: &Selector($R), child: &Child, handler: move $F)
+where F: #scoped fn(move Result(i32, ProcessError)) R {
+    if self.__won() {
+        release(handler)
+        return
     }
-    return Ok(())
+    if context.job.is_cancelled() {
+        child.stop()
+        self.__decide(handler(Err(ProcessError.Cancelled)))
+        return
+    }
+    #if platform.os == "windows" {
+        self.__decide(handler(child.await()))
+        return
+    }
+    child.exited_now() match {
+        Some(r) => {
+            self.__decide(handler(r))
+            return
+        }
+        None => {}
+    }
+    const fd = __flang_proc_exit_fd(child.__handle)
+    if fd < 0 {
+        const r = child.exited_now() ?? panic("select: no descriptor to wait for a child's exit")
+        self.__decide(handler(r))
+        return
+    }
+    const ops = ArmOps {
+        done = { p: &u8 => (p as &ChildArm(R, F)).wait.__fired() },
+        cancels = true,
+        withdraw = { p: &u8 => (p as &ChildArm(R, F)).withdraw() },
+        finish = { p: &u8, cancelled: bool => (p as &ChildArm(R, F)).finish(cancelled) },
+    }
+    const arm = self.__wait(size_of(ChildArm(R, F)), align_of(ChildArm(R, F)), ops)
+    const a = arm.__record as &ChildArm(R, F)
+    arm.__fill(ChildArm(R, F) {
+        child = child,
+        wait = fd_wait(fd, Interest.Read),
+        handler = move handler,
+        out = self.__result,
+    })
+    a.wait.__arm()
+}
+
+// ChildArm is a select's arm waiting for a child to exit. It owns the exit descriptor of its wait.
+type ChildArm(R, F: fn(move Result(i32, ProcessError)) R) = struct {
+    child: &Child
+    wait: FdWait
+    handler: F
+    out: &Option(R)
+}
+
+fn withdraw(self: &ChildArm($R, $F)) {
+    self.wait.__disarm()
+    os_close(self.wait.__fd)
+}
+
+fn finish(self: &ChildArm($R, $F), cancelled: bool) {
+    self.withdraw()
+    if cancelled {
+        self.child.stop()
+    }
+    const outcome = if cancelled { Err(ProcessError.Cancelled) } else { self.child.reap() }
+    leak(replace(self.out, Some(self.handler(outcome))))
+}
+
+// The child's exit, if it is known without waiting.
+fn exited_now(self: &Child) Result(i32, ProcessError)? {
+    if self.__finished {
+        return Some(Ok(self.__exit_code))
+    }
+    return self.try_reap() match {
+        Ok(Some(code)) => Some(Ok(code))
+        Ok(None) => null
+        Err(e) => Some(Err(e))
+    }
+}
+
+// Asks every process of the child's unit to stop, and returns without waiting. A FLang child sees
+// the request as `Signal.Terminate`. Does nothing once the child has exited.
+pub fn terminate(self: &Child) Result((), ProcessError) {
+    if self.__finished {
+        return Ok(())
+    }
+    #if platform.os == "windows" {
+        panic("terminate: not yet supported on Windows")
+    }
+    #if platform.os != "windows" {
+        const unit = unit_of(self.__handle as i32)
+        defer unit.deinit()
+        return signal_all(&unit, SIGTERM)
+    }
+}
+
+// Ends every process of the child's unit. Does not wait: `await` or `deinit` reaps the child. Does
+// nothing once the child has exited.
+pub fn kill(self: &Child) Result((), ProcessError) {
+    if self.__finished {
+        return Ok(())
+    }
+    #if platform.os == "windows" {
+        let err: i32 = 0
+        if __flang_proc_kill(self.__handle, &err) != 0 {
+            return Err(err as ProcessError)
+        }
+        return Ok(())
+    }
+    #if platform.os != "windows" {
+        const unit = stopped_unit(self.__handle as i32)
+        defer unit.deinit()
+        return signal_all(&unit, SIGKILL)
+    }
+}
+
+#if platform.os != "windows" {
+    const SIGTERM: i32 = 15
+    const SIGKILL: i32 = 9
+
+    #if platform.os == "linux" {
+        const SIGSTOP: i32 = 19
+    }
+    #if platform.os != "linux" {
+        const SIGSTOP: i32 = 17
+    }
+
+    // A process and its parent.
+    type ProcessEntry = struct {
+        pid: i32
+        parent: i32
+    }
+
+    // Stops every process of the unit rooted at `root` and returns them. A stopped process cannot
+    // fork, so once a fresh look finds no member it has not stopped, none can appear.
+    fn stopped_unit(root: i32) List(i32) {
+        let stopped = list(4)
+        loop {
+            const unit = unit_of(root)
+            defer unit.deinit()
+            let grew = false
+            for pid in unit {
+                if !stopped.contains(pid) {
+                    let _sent = __flang_proc_signal(pid, SIGSTOP)
+                    stopped.push(pid)
+                    grew = true
+                }
+            }
+            if !grew {
+                return stopped
+            }
+        }
+    }
+
+    // Sends `signo` to every process in `unit`, the root first, and fails only when the root cannot
+    // be signalled: the others may have exited meanwhile.
+    fn signal_all(unit: &List(i32), signo: i32) Result((), ProcessError) {
+        const err = __flang_proc_signal(unit[0], signo)
+        for pid in unit[1..unit.len] {
+            let _sent = __flang_proc_signal(pid, signo)
+        }
+        if err != 0 {
+            return Err(err as ProcessError)
+        }
+        return Ok(())
+    }
+
+    // The unit rooted at `root`: `root`, then every process it started, transitively.
+    fn unit_of(root: i32) List(i32) {
+        const table = process_table()
+        defer table.deinit()
+        let unit = list(4)
+        unit.push(root)
+        let i = 0usize
+        while i < unit.len {
+            const parent = unit[i]
+            for &e in table {
+                if e.parent == parent {
+                    unit.push(e.pid)
+                }
+            }
+            i = i + 1
+        }
+        return unit
+    }
+
+    fn process_table() List(ProcessEntry) {
+        let cap = 512usize
+        loop {
+            let table = filled_list(cap, ProcessEntry { pid = 0, parent = 0 })
+            const n = __flang_proc_table(table.as_slice().ptr, cap as i32) as usize
+            if n <= cap {
+                table.truncate(n)
+                return table
+            }
+            table.deinit()
+            cap = n + 64
+        }
+    }
 }
 
 // Kills the child and reaps it.
@@ -622,6 +825,35 @@ test "releasing a running child kills it instead of waiting" {
     }
 }
 
+test "a child's exit is a select arm, and losing leaves the child running" {
+    #if platform.os != "windows" {
+        let quick = __process_test_sh("exit 4")
+        defer quick.deinit()
+        let done = quick.spawn().unwrap()
+        defer done.deinit()
+        const code = concurrent {
+            select {
+                on(&done) { r => r.unwrap() }
+                on(sleep(seconds(5))) { _ => -1 }
+            }
+        }
+        assert_eq(code, 4, "the exit won with its code")
+        let slow = __process_test_sh("exec sleep 10")
+        defer slow.deinit()
+        let running = slow.spawn().unwrap()
+        defer running.deinit()
+        const winner: i32 = concurrent {
+            select {
+                on(&running) { _ => 1 }
+                on(sleep(milliseconds(20))) { _ => 2 }
+            }
+        }
+        assert_eq(winner, 2, "the sleep won")
+        running.terminate().unwrap()
+        assert_eq(running.await().unwrap(), 143, "the child was still there to terminate")
+    }
+}
+
 test "cancelling the scope kills the child it waits on" {
     #if platform.os != "windows" {
         let cmd = __process_test_sh("exec sleep 10")
@@ -638,5 +870,51 @@ test "cancelling the scope kills the child it waits on" {
         assert_true(cancelled, "the wait reports the cancellation")
         assert_eq(child.await().unwrap(), 137, "the cancelled wait killed and reaped the child")
         assert_true(monotonic_ns() - start < 5_000_000_000u64, "it stopped at the cancel")
+    }
+}
+
+// Runs `script`, whose first output line says everything it starts is running, then calls `end` on
+// it. Asserts that its stdout ends within 5 seconds, which takes every process holding the pipe to
+// have ended, and returns the child's exit code.
+fn __process_test_stop_unit(script: String, end: fn(&Child)) i32 {
+    let cmd = __process_test_sh(script)
+    defer cmd.deinit()
+    cmd.stdout_mode(Stdio.Pipe)
+    let child = cmd.spawn().unwrap()
+    defer child.deinit()
+    let out = text(child.stdout().unwrap(), Encoding.Utf8)
+    defer out.close()
+    out.read_line(64, context.allocator).await().unwrap().unwrap().deinit()
+    end(&child)
+    const ended = with_timeout(seconds(5)) {
+        out.read_all(1024, context.allocator).await() match {
+            Ok(rest) => {
+                rest.deinit()
+                true
+            }
+            Err(_) => false
+        }
+    }
+    assert_true(ended ?? false, "every process holding the child's stdout has ended")
+    return child.await().unwrap()
+}
+
+test "terminate reaches every process the child started" {
+    #if platform.os != "windows" {
+        const code = __process_test_stop_unit("sleep 30 & echo started; wait") {
+            it.terminate().unwrap()
+        }
+        assert_eq(code, 143, "the child ended on the request")
+    }
+}
+
+test "kill ends every process of a unit that ignores the request to stop" {
+    #if platform.os != "windows" {
+        const script = "trap '' TERM; sleep 30 & echo started; wait"
+        const code = __process_test_stop_unit(script) {
+            it.terminate().unwrap()
+            it.kill().unwrap()
+        }
+        assert_eq(code, 137, "the child was killed")
     }
 }

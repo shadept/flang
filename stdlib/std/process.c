@@ -16,6 +16,11 @@
  * (a pidfd on Linux, a kqueue watching the pid on macOS), or -1 where there
  * is none; the caller closes it.
  *
+ * POSIX only:
+ * signal sends a signal to a pid and returns 0, or the error.
+ * table fills `out` with every process and its parent, up to `cap` of them,
+ * and returns how many there are, which may exceed `cap`.
+ *
  * On POSIX the parent's pipe ends are non-blocking, and every pipe end is
  * closed on exec, so a child never inherits a sibling's pipe.
  */
@@ -692,13 +697,83 @@ int32_t __flang_proc_exit_fd(uintptr_t handle) {
 
 #endif
 
-int __flang_proc_kill(uintptr_t handle, int32_t* out_err) {
-    if (kill((pid_t)handle, SIGKILL) != 0) {
-        *out_err = proc_err_from_errno(errno);
-        return PROC_R_ERR;
-    }
-    return PROC_R_OK;
+int32_t __flang_proc_signal(int32_t pid, int32_t signo) {
+    return kill((pid_t)pid, signo) == 0 ? 0 : proc_err_from_errno(errno);
 }
+
+typedef struct {
+    int32_t pid;
+    int32_t parent;
+} proc_entry;
+
+#if defined(__linux__)
+#include <dirent.h>
+#include <stdio.h>
+
+int32_t __flang_proc_table(proc_entry* out, int32_t cap) {
+    DIR* d = opendir("/proc");
+    if (!d) return 0;
+    int32_t n = 0;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL) {
+        char* end;
+        long pid = strtol(e->d_name, &end, 10);
+        if (*end != 0 || pid <= 0) continue;
+        char path[64];
+        snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        char buf[256];
+        ssize_t len = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (len <= 0) continue;
+        buf[len] = 0;
+        /* "pid (comm) state ppid ...": comm may hold spaces and parentheses,
+         * so the fields resume after the last ')'. */
+        char* p = strrchr(buf, ')');
+        int parent;
+        if (!p || sscanf(p + 1, " %*c %d", &parent) != 1) continue;
+        if (n < cap) {
+            out[n].pid = (int32_t)pid;
+            out[n].parent = parent;
+        }
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+#elif defined(__APPLE__)
+#include <libproc.h>
+
+int32_t __flang_proc_table(proc_entry* out, int32_t cap) {
+    int need = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0) / (int)sizeof(pid_t);
+    if (need > cap) return need;
+    pid_t* pids = malloc((size_t)cap * sizeof(pid_t));
+    if (!pids) return 0;
+    int got = proc_listpids(PROC_ALL_PIDS, 0, pids, cap * (int)sizeof(pid_t)) / (int)sizeof(pid_t);
+    int32_t n = 0;
+    for (int i = 0; i < got; i++) {
+        struct proc_bsdinfo info;
+        if (pids[i] <= 0) continue;
+        if (proc_pidinfo(pids[i], PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info) continue;
+        out[n].pid = pids[i];
+        out[n].parent = (int32_t)info.pbi_ppid;
+        n++;
+    }
+    free(pids);
+    return n;
+}
+
+#else
+
+int32_t __flang_proc_table(proc_entry* out, int32_t cap) {
+    (void)out;
+    (void)cap;
+    return 0;
+}
+
+#endif
 
 void __flang_proc_release(uintptr_t handle) {
     (void)handle;
