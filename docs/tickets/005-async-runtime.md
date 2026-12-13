@@ -188,10 +188,23 @@ the shape (`Awaitable`, RFC-035) is open (**D9**).
 
 For D9: without the contract, nothing can take "any operation", so the absence of such callers is
 not evidence against it. The stdlib writes the shape out by hand instead: an `await` per operation
-(sixteen) and an `op_call` per selectable one (eight), with `with_timeout` taking a body and `race`
+(sixteen) and an `op_call` per selectable one (nine), with `with_timeout` taking a body and `race`
 taking tasks where an operation would do. Being awaitable is also not enough to be a `select` arm:
 an arm needs register, done, withdraw and finish. The design therefore covers both, as two
 contracts (awaitable, and selectable on top of it) or as one that requires both.
+
+The nine `op_call`s (channel receive and send, task, signal, child exit, stream read and write,
+descriptor readiness, sleep) share a prelude: release the handler if the select is already won,
+decide with the cancellation error if the job is cancelled, block and decide at once on Windows,
+and decide at once if the operation can complete now. Past it they differ in types, not only in
+bodies. The outcome is `Result(T, RecvError)`, `Result(usize, IoError)`, `Result(i32,
+ProcessError)` or `Result((), Cancelled)`; the arm holds a descriptor wait, a timer, or a channel
+waiter with the value being sent; and the wait itself is a reactor descriptor, the timer heap, a
+channel queue that the other side completes, or a task finishing. A selectable contract is
+therefore shaped like `Iterator` rather than a single function: associated types for the outcome
+and the arm's state, and methods to complete now, start waiting, report done, withdraw, and
+produce the outcome. `ArmOps` is that shape in dynamic form today. Open: whether the contract
+beats a shared helper that holds only the prelude.
 
 **Recommendation for what `.await()` returns (D4):**
 
