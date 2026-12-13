@@ -186,6 +186,13 @@ channel operation returns. An operation's value can be a small struct whose `awa
 suspension, so `.await()` everywhere costs no allocation per operation. Whether a contract names
 the shape (`Awaitable`, RFC-035) is open (**D9**).
 
+For D9: without the contract, nothing can take "any operation", so the absence of such callers is
+not evidence against it. The stdlib writes the shape out by hand instead: an `await` per operation
+(sixteen) and an `op_call` per selectable one (eight), with `with_timeout` taking a body and `race`
+taking tasks where an operation would do. Being awaitable is also not enough to be a `select` arm:
+an arm needs register, done, withdraw and finish. The design therefore covers both, as two
+contracts (awaitable, and selectable on top of it) or as one that requires both.
+
 **Recommendation for what `.await()` returns (D4):**
 
 - `Task(T).await()` returns `T`. Awaiting a task does not fail on its own account.
