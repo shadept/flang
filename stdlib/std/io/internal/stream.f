@@ -81,19 +81,20 @@ fn transfer(rc: i32, n: usize) Result(usize?, IoError) {
         return Ok(null)
     }
     if rc != 0 {
-        return Err(io_error(rc))
+        return Err(io_error_from_errno(rc))
     }
     return Ok(Some(n))
 }
 
 fn status(rc: i32) Result((), IoError) {
     if rc != 0 {
-        return Err(io_error(rc))
+        return Err(io_error_from_errno(rc))
     }
     return Ok(())
 }
 
-fn io_error(errno: i32) IoError {
+// The `IoError` an OS error number stands for.
+pub fn io_error_from_errno(errno: i32) IoError {
     return __flang_io_error_kind(errno) match {
         1 => IoError.NotFound
         2 => IoError.PermissionDenied
