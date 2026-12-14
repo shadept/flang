@@ -343,7 +343,7 @@ lands as its own change before the async phases (§10, phase 0).
 
 ## 6. `std.net`
 
-TCP over IPv4 and IPv6. No DNS: `getaddrinfo` blocks and has no descriptor to wait on, so it waits
+TCP over IPv4 and IPv6, and Unix domain sockets for connections within one machine. No DNS: `getaddrinfo` blocks and has no descriptor to wait on, so it waits
 for the blocking pool.
 
 ```flang
@@ -358,6 +358,14 @@ pub fn close(self: move TcpListener)
 pub fn connect_tcp(addr: SocketAddr) ConnectOp    // .await(): Result(TcpStream, IoError)
 pub fn shutdown_write(self: &TcpStream) Result((), IoError)
 pub fn close(self: move TcpStream)
+
+pub fn listen_unix(path: PathLike, backlog: i32 = 128) Result(UnixListener, IoError)
+pub fn accept(self: &UnixListener) UnixAcceptOp   // .await(): Result(UnixStream, IoError)
+pub fn close(self: move UnixListener)             // the socket file stays
+
+pub fn connect_unix(path: PathLike) UnixConnectOp // .await(): Result(UnixStream, IoError)
+pub fn shutdown_write(self: &UnixStream) Result((), IoError)
+pub fn close(self: move UnixStream)
 ```
 
 - `TcpStream` implements `ReadStream` and `WriteStream`.
@@ -367,7 +375,13 @@ pub fn close(self: move TcpStream)
 - `SIGPIPE` is suppressed (`SO_NOSIGPIPE` on macOS, `MSG_NOSIGNAL` on Linux), so a closed peer is
   `BrokenPipe` rather than the end of the process.
 - `TcpListener` and `TcpStream` hold their descriptor as an `owned __fd: i32` field, so they are
-  non-copyable, as `ChildStdout` is.
+  non-copyable, as `ChildStdout` is. So do `UnixListener` and `UnixStream`.
+- Unix domain sockets are AF_UNIX on every platform, Windows included: Windows 10 1803 and later
+  has them natively, so there is no named-pipe variant (decided 2026-12-14). `UnixStream` is a
+  stream exactly as `TcpStream` is, and both families share the accept and connect arms.
+- `listen_unix` fails with `AddrInUse` while a file is at the path, even a socket whose listener
+  has gone; `connect_unix` to such a socket fails with `ConnectionRefused`, and to a missing path
+  with `NotFound`. A caller that owns the path decides when a leftover file may be removed.
 
 ## 7. Task additions
 

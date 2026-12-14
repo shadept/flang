@@ -5,6 +5,8 @@
  * on exec, and none raises SIGPIPE: a write to a closed peer fails with
  * EPIPE.
  *
+ * A Unix socket path crosses as its bytes and length, not NUL-terminated.
+ *
  * Return conventions: 0 = OK, -1 = would block (accept, send), else errno.
  * connect returns 0 once the connect has started, with *out_fd set: the
  * socket turns writable when it finishes, and connect_error then returns
@@ -37,6 +39,14 @@ int32_t __flang_net_connect_error(int32_t fd) {
     (void)fd;
     return ENOSYS;
 }
+int32_t __flang_net_listen_unix(const uint8_t* path, size_t len, int32_t backlog, int32_t* out_fd) {
+    (void)path; (void)len; (void)backlog; (void)out_fd;
+    return ENOSYS;
+}
+int32_t __flang_net_connect_unix(const uint8_t* path, size_t len, int32_t* out_fd) {
+    (void)path; (void)len; (void)out_fd;
+    return ENOSYS;
+}
 int32_t __flang_net_send(int32_t fd, const uint8_t* buf, size_t len, size_t* out_n) {
     (void)fd; (void)buf; (void)len; (void)out_n;
     return ENOSYS;
@@ -56,6 +66,7 @@ int32_t __flang_net_local_addr(int32_t fd, int32_t* out_family, uint8_t* out_byt
 #include <unistd.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -90,8 +101,8 @@ static int prepare(int fd) {
     return 0;
 }
 
-static int new_socket(int32_t family) {
-    int fd = socket(family == 4 ? AF_INET : AF_INET6, SOCK_STREAM, 0);
+static int new_socket(int domain) {
+    int fd = socket(domain, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     if (prepare(fd) != 0) {
         int e = errno;
@@ -102,21 +113,62 @@ static int new_socket(int32_t family) {
     return fd;
 }
 
-int32_t __flang_net_listen(int32_t family, const uint8_t* bytes, uint16_t port, int32_t backlog, int32_t* out_fd) {
-    struct sockaddr_storage sa;
-    socklen_t len = to_sockaddr(family, bytes, port, &sa);
-    int fd = new_socket(family);
-    if (fd < 0) return errno;
-    int on = 1;
-    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) < 0
-        || bind(fd, (struct sockaddr*)&sa, len) < 0
-        || listen(fd, backlog) < 0) {
+static int32_t bind_and_listen(int fd, const struct sockaddr* sa, socklen_t len, int32_t backlog, int32_t* out_fd) {
+    if (bind(fd, sa, len) < 0 || listen(fd, backlog) < 0) {
         int e = errno;
         close(fd);
         return e;
     }
     *out_fd = fd;
     return 0;
+}
+
+int32_t __flang_net_listen(int32_t family, const uint8_t* bytes, uint16_t port, int32_t backlog, int32_t* out_fd) {
+    struct sockaddr_storage sa;
+    socklen_t len = to_sockaddr(family, bytes, port, &sa);
+    int fd = new_socket(family == 4 ? AF_INET : AF_INET6);
+    if (fd < 0) return errno;
+    int on = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) < 0) {
+        int e = errno;
+        close(fd);
+        return e;
+    }
+    return bind_and_listen(fd, (struct sockaddr*)&sa, len, backlog, out_fd);
+}
+
+/* A path that does not fit, or that holds a NUL, cannot name a socket. */
+static int32_t to_sockaddr_un(const uint8_t* path, size_t len, struct sockaddr_un* out) {
+    memset(out, 0, sizeof *out);
+    if (len >= sizeof out->sun_path) return ENAMETOOLONG;
+    if (memchr(path, 0, len) != NULL) return EINVAL;
+    out->sun_family = AF_UNIX;
+    memcpy(out->sun_path, path, len);
+    return 0;
+}
+
+int32_t __flang_net_listen_unix(const uint8_t* path, size_t len, int32_t backlog, int32_t* out_fd) {
+    struct sockaddr_un sa;
+    int32_t e = to_sockaddr_un(path, len, &sa);
+    if (e != 0) return e;
+    int fd = new_socket(AF_UNIX);
+    if (fd < 0) return errno;
+    return bind_and_listen(fd, (struct sockaddr*)&sa, sizeof sa, backlog, out_fd);
+}
+
+int32_t __flang_net_connect_unix(const uint8_t* path, size_t len, int32_t* out_fd) {
+    struct sockaddr_un sa;
+    int32_t e = to_sockaddr_un(path, len, &sa);
+    if (e != 0) return e;
+    int fd = new_socket(AF_UNIX);
+    if (fd < 0) return errno;
+    if (connect(fd, (struct sockaddr*)&sa, sizeof sa) == 0 || errno == EINPROGRESS || errno == EINTR) {
+        *out_fd = fd;
+        return 0;
+    }
+    e = errno;
+    close(fd);
+    return e;
 }
 
 /* A connection the peer reset before it was taken is skipped, as if none
@@ -142,7 +194,7 @@ int32_t __flang_net_accept(int32_t fd, int32_t* out_fd) {
 int32_t __flang_net_connect(int32_t family, const uint8_t* bytes, uint16_t port, int32_t* out_fd) {
     struct sockaddr_storage sa;
     socklen_t len = to_sockaddr(family, bytes, port, &sa);
-    int fd = new_socket(family);
+    int fd = new_socket(family == 4 ? AF_INET : AF_INET6);
     if (fd < 0) return errno;
     if (connect(fd, (struct sockaddr*)&sa, len) == 0 || errno == EINPROGRESS || errno == EINTR) {
         *out_fd = fd;
