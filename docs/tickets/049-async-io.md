@@ -492,7 +492,7 @@ fn serve(conn: move TcpStream) {
 }
 
 pub fn main() i32 {
-    let listener = listen_tcp(parse_socket_addr("127.0.0.1:7000").unwrap()).unwrap()
+    let listener = listen_tcp(parse_socket_addr("127.0.0.1:3000").unwrap()).unwrap()
     defer listener.close()
     concurrent(max_concurrency = 1024) {
         loop {

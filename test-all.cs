@@ -56,6 +56,7 @@ if (string.IsNullOrEmpty(flang))
     ("tests/bindgen", []),
     ("compiler", []),
     ("stdlib/std", ["--stdlib-path", Path.Combine(root, "stdlib")]),
+    ("examples/echo", []),
     ("examples/fan", []),
     ("examples/herd", []),
 ];
