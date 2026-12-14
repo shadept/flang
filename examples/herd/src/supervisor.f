@@ -81,16 +81,35 @@ fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
     defer child.deinit()
     emit_event(emit, "started")
     return concurrent {
-        scope.launch { pump(child.stdout().unwrap(), emit) }
-        scope.launch { pump(child.stderr().unwrap(), emit) }
+        const output = scope.spawn {
+            concurrent {
+                scope.launch { pump(child.stdout().unwrap(), emit) }
+                scope.launch { pump(child.stderr().unwrap(), emit) }
+            }
+        }
         const code = select {
             on(&child) { r => r.ok() }
             on(stopping.recv()) { _ => null }
         }
         if code.is_none() and !context.job.is_cancelled() {
             stop(&child, app.grace_period, emit)
+            stop_reading(&output, emit)
         }
+        let _output = output.await()
         code
+    }
+}
+
+// Gives a stopped app's output a second to end, then stops reading it: a process that left the
+// app's unit may hold it open for as long as it runs.
+fn stop_reading(output: &Task(()), emit: fn(String)) {
+    const ended = select {
+        on(output) { true }
+        on(sleep(seconds(1))) { _ => false }
+    }
+    if !ended {
+        emit_event(emit, "its output stayed open after it stopped, no longer reading it")
+        output.cancel()
     }
 }
 
@@ -257,6 +276,18 @@ test "a stop request ends the app it is running" {
     defer run.deinit()
     assert_eq(run.starts.len, 1, "started once")
     assert_true(clock.elapsed() < seconds(2), "it stopped at the request")
+}
+
+test "a stopped app's output is no longer read once a process that left it holds it open" {
+    const toml = "[app.leaky]\ncmd = \"(sleep 3 &); echo up; exec sleep 30\"\n"
+    const clock = stopwatch()
+    let run = run_app(toml, quick(), milliseconds(300))
+    defer run.deinit()
+    assert_true(
+        has_line(&run, "herd: its output stayed open after it stopped, no longer reading it"),
+        "the reading was cut off",
+    )
+    assert_true(clock.elapsed() < seconds(2), "a second after the stop, not when the holder exits")
 }
 
 test "cancelling supervision kills an app at once, without its grace period" {
