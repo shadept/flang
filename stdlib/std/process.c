@@ -503,6 +503,26 @@ static void reset_signals(void) {
     sigprocmask(SIG_SETMASK, &none, 0);
 }
 
+/* Reports why the child cannot run the program, then ends it. The parent
+ * reads the errno from the status pipe, whose write end exec closes. */
+static void child_failed(int status_fd) {
+    int e = errno;
+    ssize_t _w = write(status_fd, &e, sizeof e);
+    (void)_w;
+    _exit(127);
+}
+
+/* Waits until the child has exec'd or reported why it could not: the errno,
+ * or 0 once exec closed the pipe. */
+static int read_child_status(int status_fd) {
+    int e = 0;
+    for (;;) {
+        ssize_t n = read(status_fd, &e, sizeof e);
+        if (n < 0 && errno == EINTR) continue;
+        return n == (ssize_t)sizeof e ? e : 0;
+    }
+}
+
 static int32_t exit_code_of(int status) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
@@ -532,7 +552,11 @@ int __flang_proc_spawn(
     int stdin_pipe[2] = {-1, -1};
     int stdout_pipe[2] = {-1, -1};
     int stderr_pipe[2] = {-1, -1};
+    int status_pipe[2] = {-1, -1};
 
+    if (pipe(status_pipe) < 0
+        || fcntl(status_pipe[0], F_SETFD, FD_CLOEXEC) < 0
+        || fcntl(status_pipe[1], F_SETFD, FD_CLOEXEC) < 0) goto fail_pipe;
     if (stdin_mode == STDIO_PIPE && open_pipe(stdin_pipe, 1) < 0) goto fail_pipe;
     if (stdout_mode == STDIO_PIPE && open_pipe(stdout_pipe, 0) < 0) goto fail_pipe;
     if (stderr_mode == STDIO_PIPE && open_pipe(stderr_pipe, 0) < 0) goto fail_pipe;
@@ -545,40 +569,41 @@ int __flang_proc_spawn(
 
     if (pid == 0) {
         /* Child */
+        close(status_pipe[0]);
         reset_signals();
-        if (cwd_z && chdir(cwd_z) != 0) _exit(127);
+        if (cwd_z && chdir(cwd_z) != 0) child_failed(status_pipe[1]);
 
         int devnull = -1;
         if (stdin_mode == STDIO_NULL || stdout_mode == STDIO_NULL || stderr_mode == STDIO_NULL) {
             devnull = open("/dev/null", O_RDWR);
-            if (devnull < 0) _exit(127);
+            if (devnull < 0) child_failed(status_pipe[1]);
         }
 
         switch (stdin_mode) {
             case STDIO_PIPE:
                 close(stdin_pipe[1]);
-                if (dup_to_fd(stdin_pipe[0], 0) < 0) _exit(127);
+                if (dup_to_fd(stdin_pipe[0], 0) < 0) child_failed(status_pipe[1]);
                 break;
             case STDIO_NULL:
-                if (dup2(devnull, 0) < 0) _exit(127);
+                if (dup2(devnull, 0) < 0) child_failed(status_pipe[1]);
                 break;
         }
         switch (stdout_mode) {
             case STDIO_PIPE:
                 close(stdout_pipe[0]);
-                if (dup_to_fd(stdout_pipe[1], 1) < 0) _exit(127);
+                if (dup_to_fd(stdout_pipe[1], 1) < 0) child_failed(status_pipe[1]);
                 break;
             case STDIO_NULL:
-                if (dup2(devnull, 1) < 0) _exit(127);
+                if (dup2(devnull, 1) < 0) child_failed(status_pipe[1]);
                 break;
         }
         switch (stderr_mode) {
             case STDIO_PIPE:
                 close(stderr_pipe[0]);
-                if (dup_to_fd(stderr_pipe[1], 2) < 0) _exit(127);
+                if (dup_to_fd(stderr_pipe[1], 2) < 0) child_failed(status_pipe[1]);
                 break;
             case STDIO_NULL:
-                if (dup2(devnull, 2) < 0) _exit(127);
+                if (dup2(devnull, 2) < 0) child_failed(status_pipe[1]);
                 break;
         }
         if (devnull >= 0) close(devnull);
@@ -593,10 +618,18 @@ int __flang_proc_spawn(
         environ = envp_z;
         execvp(argv_z[0], argv_z);
 #endif
-        _exit(127);
+        child_failed(status_pipe[1]);
     }
 
     /* Parent */
+    close(status_pipe[1]); status_pipe[1] = -1;
+    int exec_errno = read_child_status(status_pipe[0]);
+    close(status_pipe[0]); status_pipe[0] = -1;
+    if (exec_errno != 0) {
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        *out_err = proc_err_from_errno(exec_errno);
+        goto fail_close_all;
+    }
     if (stdin_mode == STDIO_PIPE) {
         close(stdin_pipe[0]); stdin_pipe[0] = -1;
         *out_stdin_fd = stdin_pipe[1]; stdin_pipe[1] = -1;
@@ -622,6 +655,8 @@ fail_close_all:
     if (stdout_pipe[1] >= 0) close(stdout_pipe[1]);
     if (stderr_pipe[0] >= 0) close(stderr_pipe[0]);
     if (stderr_pipe[1] >= 0) close(stderr_pipe[1]);
+    if (status_pipe[0] >= 0) close(status_pipe[0]);
+    if (status_pipe[1] >= 0) close(status_pipe[1]);
     free_texts(argv_z); free_texts(envp_z); free(cwd_z);
     return PROC_R_ERR;
 }

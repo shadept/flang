@@ -778,6 +778,20 @@ fn __process_test_wait_cancelled(child: &Child) bool {
     }
 }
 
+test "spawning a program that does not exist fails instead of starting a child" {
+    let missing = command("flang-no-such-program")
+    defer missing.deinit()
+    const refused = missing.spawn() match {
+        Ok(c) => {
+            c.deinit()
+            false
+        }
+        Err(ProcessError.NotFound) => true
+        Err(_) => false
+    }
+    assert_true(refused, "the spawn failed with NotFound")
+}
+
 test "wait outside every scope blocks and returns the exit code" {
     #if platform.os != "windows" {
         assert_eq(__process_test_run("exit 3"), 3, "the exit code")
