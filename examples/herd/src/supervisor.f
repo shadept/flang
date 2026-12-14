@@ -26,39 +26,188 @@ pub fn default_backoff() Backoff {
     return Backoff { first = seconds(1), max = seconds(60), stable = seconds(30) }
 }
 
-// Runs `app` until its restart policy lets it stay down, until `stopping` closes, which stops it
-// within its grace period, or until the calling scope is cancelled, which kills it. `emit` gets
-// each line the app prints, and a `herd: ` line for each start, exit and restart.
-pub fn supervise(app: &App, backoff: Backoff, stopping: &Channel(()), emit: fn(String)) {
-    let delay = backoff.first
-    loop {
-        const up = stopwatch()
-        const code = run_once(app, stopping, emit) ?? return
-        if !restarts(app.restart, code) {
-            emit_event(emit, $"exited with code {code}, staying down")
-            return
-        }
-        if up.elapsed() >= backoff.stable {
-            delay = backoff.first
-        }
-        emit_event(
-            emit,
-            $"exited with code {code}, restarting in {delay.total_milliseconds() as i64}ms",
-        )
-        const stop = select {
-            on(sleep(delay)) { r => r.is_err() }
-            on(stopping.recv()) { _ => true }
-        }
-        if stop {
-            return
-        }
-        delay = shorter(delay.mul(2), backoff.max)
+// A request to one app's supervisor.
+pub type Command = enum {
+    Start
+    Stop
+    Restart
+    // The app left the config: stop it and end its supervision.
+    Remove
+}
+
+pub type State = enum {
+    Running
+    // Waiting out the delay before a restart.
+    Restarting
+    // Stopped by a command.
+    Stopped
+    // Exited, and its restart policy keeps it down.
+    Exited(i32)
+    // Exited soon after starting too many times in a row.
+    Crashed
+}
+
+// One app in the running daemon: the app, the label its lines go out under, the channel its
+// supervisor takes commands from, and how the app is doing.
+pub type Slot = struct {
+    app: App
+    label: OwnedString
+    control: Channel(Command)
+    state: State
+    restarts: usize
+}
+
+pub fn slot(app: App, label: move OwnedString) Slot {
+    return Slot {
+        app = app,
+        label = move label,
+        control = channel(8),
+        state = State.Running,
+        restarts = 0,
     }
 }
 
-// Runs the app once and returns its exit code: 127 when it could not start, null when it was
-// stopped or the scope was cancelled first.
-fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
+// Gives the slot new settings for its app, and restarts the app with them.
+pub fn reconfigure(self: &Slot, app: App) {
+    self.app = app
+    let _sent = self.control.try_send(Command.Restart)
+}
+
+pub fn deinit(self: move Slot) {
+    self.label.deinit()
+    self.control.deinit()
+}
+
+// Runs the slot's app under its restart policy and the commands its control channel brings. The
+// policy or a stop command can leave the app down; a start or restart command runs it again.
+// Returns once the app is removed or `stopping` closes, which stop it within its grace period, or
+// once the calling scope is cancelled, which kills it. `emit` gets each line the app prints, and a
+// `herd: ` line for each start, exit, restart and command.
+pub fn supervise(slot: &Slot, backoff: Backoff, stopping: &Channel(()), emit: fn(String)) {
+    let delay = backoff.first
+    let quick_exits = 0usize
+    loop {
+        slot.state = State.Running
+        const up = stopwatch()
+        let pause: Duration? = null
+        run_once(&slot.app, &slot.control, stopping, emit) match {
+            Stopping => return
+            Asked(Remove) => return
+            Asked(Stop) => {
+                slot.state = State.Stopped
+                emit_event(emit, "stopped")
+            }
+            Asked(_) => {
+                emit_event(emit, "restarting")
+                delay = backoff.first
+                quick_exits = 0
+                slot.restarts = slot.restarts + 1
+                continue
+            }
+            Exited(code) => {
+                if up.elapsed() >= backoff.stable {
+                    delay = backoff.first
+                    quick_exits = 0
+                } else {
+                    quick_exits = quick_exits + 1
+                }
+                pause = after_exit(slot, code, quick_exits, delay, emit)
+            }
+        }
+        wait_to_run(slot, pause, stopping, emit) match {
+            Timer => delay = shorter(delay.mul(2), backoff.max)
+            Asked => {
+                delay = backoff.first
+                quick_exits = 0
+            }
+            End => return
+        }
+        slot.restarts = slot.restarts + 1
+    }
+}
+
+// How a run of the app ended.
+type Ended = enum {
+    Exited(i32)
+    Asked(Command)
+    // `stopping` closed, or the scope was cancelled.
+    Stopping
+}
+
+// Why an app that was down runs again, or that it never will.
+type Wake = enum {
+    Timer
+    Asked
+    End
+}
+
+// Sets the slot's state once its app exited with `code`, after `quick_exits` exits in a row soon
+// after a start, and returns how long to wait before running it again, or null when it stays down
+// until a command.
+fn after_exit(
+    slot: &Slot,
+    code: i32,
+    quick_exits: usize,
+    delay: Duration,
+    emit: fn(String),
+) Duration? {
+    if !restarts(slot.app.restart, code) {
+        slot.state = State.Exited(code)
+        emit_event(emit, $"exited with code {code}, staying down")
+        return null
+    }
+    if quick_exits > slot.app.max_restarts {
+        slot.state = State.Crashed
+        emit_event(
+            emit,
+            $"exited with code {code}, giving up after {quick_exits} exits in a row soon after starting",
+        )
+        return null
+    }
+    slot.state = State.Restarting
+    emit_event(
+        emit,
+        $"exited with code {code}, restarting in {delay.total_milliseconds() as i64}ms",
+    )
+    return Some(delay)
+}
+
+// Waits while the app is down: until `pause` passes, if there is one, or a start or restart command
+// comes. A stop command drops the pending restart.
+fn wait_to_run(slot: &Slot, pause: Duration?, stopping: &Channel(()), emit: fn(String)) Wake {
+    let timer = pause
+    loop {
+        const asked: Command? = select {
+            on(slot.control.recv()) { r => Some(r.ok() ?? Command.Remove) }
+            on(stopping.recv()) { _ => Some(Command.Remove) }
+            timer match {
+                Some(d) => on(sleep(d)) { r => if r.is_ok() {
+                    null
+                } else {
+                    Some(Command.Remove)
+                } }
+                None => {}
+            }
+        }
+        const c = asked ?? return Wake.Timer
+        c match {
+            Remove => return Wake.End
+            Stop => {
+                slot.state = State.Stopped
+                emit_event(emit, "stopped")
+                timer = null
+            }
+            _ => {
+                emit_event(emit, "starting")
+                return Wake.Asked
+            }
+        }
+    }
+}
+
+// Runs the app once, until it exits, a command other than start comes, or `stopping` closes. An app
+// that could not start exits with code 127.
+fn run_once(app: &App, control: &Channel(Command), stopping: &Channel(()), emit: fn(String)) Ended {
     let cmd = command("/bin/sh")
     defer cmd.deinit()
     cmd.arg("-c").arg(app.cmd).inherit_env().stdout_mode(Stdio.Pipe).stderr_mode(Stdio.Pipe)
@@ -75,7 +224,7 @@ fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
         Ok(c) => move c
         Err(_) => {
             emit_event(emit, "could not start")
-            return Some(127)
+            return Ended.Exited(127)
         }
     }
     defer child.deinit()
@@ -87,18 +236,45 @@ fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
                 scope.launch { pump(child.stderr().unwrap(), emit) }
             }
         }
-        const code = select {
-            on(&child) { r => r.ok() }
-            on(stopping.recv()) { _ => null }
+        const ended = next_end(&child, control, stopping)
+        const exited = ended match {
+            Exited(_) => true
+            _ => false
         }
-        if code.is_none() and !context.job.is_cancelled() {
+        if !exited and !context.job.is_cancelled() {
             stop(&child, app.grace_period, emit)
             if !context.job.is_cancelled() {
                 stop_reading(&output, emit)
             }
         }
         let _output = output.await()
-        code
+        ended
+    }
+}
+
+// Waits for the child to exit, a command that ends this run, or `stopping` to close. A start
+// command does not end a run.
+fn next_end(child: &Child, control: &Channel(Command), stopping: &Channel(())) Ended {
+    loop {
+        const ended = select {
+            on(child) { r =>
+                r.ok() match {
+                    Some(code) => Ended.Exited(code)
+                    None => Ended.Stopping
+                }
+            }
+            on(control.recv()) { r =>
+                r.ok() match {
+                    Some(c) => Ended.Asked(c)
+                    None => Ended.Stopping
+                }
+            }
+            on(stopping.recv()) { _ => Ended.Stopping }
+        }
+        ended match {
+            Asked(Start) => {}
+            _ => return ended
+        }
     }
 }
 
@@ -184,6 +360,8 @@ fn run_app(toml: String, backoff: Backoff, limit: Duration) Run {
     defer doc.deinit()
     let apps = parse_apps(&doc).unwrap()
     defer apps.deinit()
+    let app = slot(apps[0], from_view("test"))
+    defer app.deinit()
     let run = Run { lines = list(8), starts = list(8) }
     const clock = stopwatch()
     const stopping = channel()
@@ -194,7 +372,7 @@ fn run_app(toml: String, backoff: Backoff, limit: Duration) Run {
                 stopping.close()
             }
         }
-        supervise(&apps[0], backoff, &stopping) { line =>
+        supervise(&app, backoff, &stopping) { line =>
             if line == "herd: started" {
                 run.starts.push(clock.elapsed())
             }
@@ -250,11 +428,15 @@ test "an app that stayed up starts its backoff over" {
 }
 
 test "restart = never leaves an app down, and on-failure a clean exit" {
-    let never = run_app("[app.once]\ncmd = \"exit 3\"\nrestart = \"never\"\n", quick(), seconds(5))
+    let never = run_app(
+        "[app.once]\ncmd = \"exit 3\"\nrestart = \"never\"\n",
+        quick(),
+        milliseconds(300),
+    )
     defer never.deinit()
     assert_eq(never.starts.len, 1, "never: started once")
     assert_true(has_line(&never, "herd: exited with code 3, staying down"), "never: stays down")
-    let clean = run_app("[app.done]\ncmd = \"exit 0\"\n", quick(), seconds(5))
+    let clean = run_app("[app.done]\ncmd = \"exit 0\"\n", quick(), milliseconds(300))
     defer clean.deinit()
     assert_eq(clean.starts.len, 1, "on-failure: started once")
     assert_true(
@@ -265,7 +447,7 @@ test "restart = never leaves an app down, and on-failure a clean exit" {
 
 test "an app's stdout, stderr and env reach the lines" {
     const toml = "[app.talk]\ncmd = \"echo out; echo err >&2; echo $GREETING\"\nrestart = \"never\"\nenv = { GREETING = \"hi\" }\n"
-    let run = run_app(toml, quick(), seconds(5))
+    let run = run_app(toml, quick(), milliseconds(300))
     defer run.deinit()
     assert_true(has_line(&run, "out"), "stdout")
     assert_true(has_line(&run, "err"), "stderr")
@@ -300,8 +482,10 @@ test "cancelling supervision kills an app at once, without its grace period" {
     const stopping = channel()
     defer stopping.deinit()
     const clock = stopwatch()
+    let app = slot(apps[0], from_view("test"))
+    defer app.deinit()
     const _finished = with_timeout(milliseconds(200)) {
-        supervise(&apps[0], quick(), &stopping) { _ => {} }
+        supervise(&app, quick(), &stopping) { _ => {} }
     }
     assert_true(clock.elapsed() < seconds(2), "it was killed at the cancel")
 }
@@ -324,4 +508,64 @@ test "an app that ignores the request to stop is killed after its grace period" 
     assert_true(has_line(&run, "herd: did not stop within its grace period, killing it"), "killed")
     assert_true(clock.elapsed() >= milliseconds(1300), "after the grace period")
     assert_true(clock.elapsed() < seconds(5), "and not much later")
+}
+
+test "an app that keeps exiting soon after it starts is given up on" {
+    const toml = "[app.crash]\ncmd = \"exit 1\"\nmax_restarts = 2\n"
+    let run = run_app(toml, quick(), milliseconds(900))
+    defer run.deinit()
+    assert_eq(run.starts.len, 3, "the first start and two restarts")
+    assert_true(
+        has_line(
+            &run,
+            "herd: exited with code 1, giving up after 3 exits in a row soon after starting",
+        ),
+        "herd gave up",
+    )
+}
+
+fn __herd_test_state(s: &Slot) String {
+    return s.state match {
+        Running => "running"
+        Restarting => "restarting"
+        Stopped => "stopped"
+        Exited(_) => "exited"
+        Crashed => "crashed"
+    }
+}
+
+test "commands stop a running app, start it again and restart it" {
+    let doc = parse_toml("[app.web]\ncmd = \"exec sleep 30\"\n").unwrap()
+    defer doc.deinit()
+    let apps = parse_apps(&doc).unwrap()
+    defer apps.deinit()
+    let app = slot(apps[0], from_view("test"))
+    defer app.deinit()
+    let events: List(OwnedString) = list(8)
+    defer events.deinit()
+    const stopping = channel()
+    defer stopping.deinit()
+    concurrent {
+        scope.launch {
+            supervise(&app, quick(), &stopping) { line =>
+                if line.starts_with("herd: ") {
+                    events.push(from_view(line))
+                }
+            }
+        }
+        for c in [Command.Stop, Command.Start, Command.Restart] {
+            let _slept = sleep(milliseconds(150)).await()
+            app.control.send(c).await().unwrap()
+            let _settled = sleep(milliseconds(150)).await()
+            const want = if c == Command.Stop { "stopped" } else { "running" }
+            assert_true(__herd_test_state(&app) == want, want)
+        }
+        stopping.close()
+    }
+    const want = ["started", "stopped", "starting", "started", "restarting", "started"]
+    assert_eq(events.len, want.len, "one event per step")
+    for i in 0..want.len {
+        assert_true(events[i].view().ends_with(want[i]), want[i])
+    }
+    assert_eq(app.restarts, 2, "a start after a stop and a restart each count")
 }
