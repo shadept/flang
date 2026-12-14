@@ -8,6 +8,7 @@ import std.format
 import std.io.file
 import std.io.writer
 import std.string
+import std.task
 
 // Writes `value`'s text to stdout. One print is one write: the text collects in a stack buffer and
 // goes out when the call returns, so a value formatted piecewise costs a single syscall. Nothing is
@@ -101,4 +102,11 @@ pub fn println(template: String, a: $A, b: $B) {
 pub fn println(template: String, a: $A, b: $B, c: $C) {
     print(template, a, b, c)
     print("\n")
+}
+
+test "printing in a cancelled task still writes" {
+    concurrent {
+        scope.cancel()
+        println("printed after the scope was cancelled")
+    }
 }

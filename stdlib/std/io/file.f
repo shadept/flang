@@ -232,9 +232,17 @@ fn std_read(ctx: &u8, buf: u8[]) usize {
     return s.read(buf).await().unwrap_or(0)
 }
 
+// Blocks the thread until the OS takes some of `data`, whatever the task or its scope, so printing
+// never parks and is never cancelled. A parent may hand over the descriptor non-blocking.
 fn std_write(ctx: &u8, data: u8[]) usize {
-    const s = ctx as &StdStream
-    return s.write(data).await().unwrap_or(0)
+    const fd = (ctx as &StdStream).__fd
+    loop {
+        os_try_write(fd, data) match {
+            Ok(Some(n)) => return n
+            Ok(None) => os_wait_writable(fd)
+            Err(_) => return 0
+        }
+    }
 }
 
 // =============================================================================
