@@ -64,8 +64,9 @@ pub fn analyze(source: move OwnedString, path: String) AnalyzedUnit {
     defer lx.deinit()
     let tokens = lx.tokenize()
     let p = parser(tokens, src)
+    p.set_file_id(0)
     const cst = p.tree.node_at(p.parse_module())
-    let module = project_module(cst, 0i32, Some(&diagnostics))
+    let module = project_module(cst, 0, Some(&diagnostics))
 
     // Decl-level #if resolves once, before anything walks the decls: only the active branch's
     // declarations survive into collection.
@@ -848,6 +849,7 @@ fn parse_to_module(src: String, file_id: i32, target: &ComptimeCtx, diags: &List
     defer lx.deinit()
     let tokens = lx.tokenize()
     let p = parser(tokens, src)
+    p.set_file_id(file_id)
     let cst = p.tree.node_at(p.parse_module())
     let module = project_module(cst, file_id, Some(diags))
     flatten_module_decls(&module, target, diags)
@@ -1258,4 +1260,15 @@ test "a path no override names falls through to the file on disk" {
     const no_map = read_source("no/such/file.f", null)
     defer no_map.deinit()
     assert_true(no_map.is_none(), "so does no override map at all")
+}
+
+test "a parse error points into the file it was found in" {
+    let unit = tested_unit("pub fn main() i32 {\n    let x = (1\n    return 0\n}\n", false)
+    defer unit.deinit()
+    assert_true(unit.diagnostics.len > 0, "the open paren is reported")
+    assert_eq(unit.diagnostics[0].span.file_id, 0, "the error carries the file's id")
+    let single = analyze(from_view("pub fn main() i32 {\n    let x = (1\n}\n"), "t.f")
+    defer single.deinit()
+    assert_true(single.diagnostics.len > 0, "the open paren is reported")
+    assert_eq(single.diagnostics[0].span.file_id, 0, "a single file is file 0")
 }

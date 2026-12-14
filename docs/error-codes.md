@@ -495,6 +495,7 @@ A variable, function, or value name was used but no value with that name exists 
 - The name is misspelled
 - The variable hasn't been declared
 - The function hasn't been defined or imported
+- A `$"..."` literal is used in a module that does not see `std.string_builder` (a stdlib module, which has no prelude, imports it itself)
 - The name is out of scope
 - A UFCS method call uses a function name that doesn't exist
 - `_` is read as a value: a `_` lambda parameter has no name to read it by (`` `_` discards a value and cannot be read ``)

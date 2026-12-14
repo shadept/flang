@@ -312,6 +312,7 @@ Text reaches a sink as UTF-8, matching `String`'s in-memory encoding. A destinat
 - `$(args)"..."` forwards `args` to `string_builder(capacity: usize = 0, allocator: &Allocator? = null)`. A lone `&alloc` argument routes to the `allocator` slot; any other single positional arg lands in `capacity`. An `&alloc` allocator argument (lone, positional, or `allocator=&alloc`) is wrapped in `Some(...)` by the desugar — the sugar owes its user the explicit wrap now that there is no implicit `T -> Option(T)` coercion.
 - `$sb"seg0{e1}seg1"` becomes `({ sb.append("seg0"); sb.append(e1); sb.append("seg1") })` — type `void`. Works with any receiver that has a matching `append` overload (including a `Writer`).
 - A hole `{expr:spec}` desugars to `sb.append(expr, "spec")`, dispatching to the primitive or generic `append` overload for `expr`'s type.
+- `$"..."` and `$(args)"..."` build their `String` with `std.string_builder`, so the module must see it. A user project sees it through the std prelude. The stdlib has no prelude: a std module that interpolates imports `std.string_builder`. Without it, the literal is **E2004**.
 
 **Format specs**: the text after a hole's `:` is passed verbatim as the `spec` argument. Three grammars share a fill/align/width prefix, where `align` is `<` (left), `>` (right, the default) or `^` (centered), a leading `0` selects zero as the fill, and `width` is a minimum measured in bytes:
 

@@ -7869,6 +7869,16 @@ fn check_interpolation(self: &Checker, interp: &InterpolatedStringExpr) Ty {
 }
 
 fn check_interp_owned(self: &Checker, interp: &InterpolatedStringExpr, given: Expr[]) Ty {
+    if !builder_visible(self) {
+        push_diag_e(
+            self,
+            interp.span,
+            E_UNKNOWN_IDENT,
+            from_view("string interpolation needs `import std.string_builder`"),
+        )
+        check_holes(self, interp)
+        return TY_ERROR
+    }
     // The synthesized AST stores the name as a view; the buffer parks with the result tables, which
     // the desugar shares a lifetime with.
     const name = self.results.add_synth_string(fresh_builder_name(self))
@@ -7907,6 +7917,25 @@ fn check_interp_owned(self: &Checker, interp: &InterpolatedStringExpr, given: Ex
     return ty
 }
 
+// Whether the current module sees the string builder that an interpolated String is built with.
+fn builder_visible(self: &Checker) bool {
+    let vis = fn_visibility(self)
+    defer vis.deinit()
+    return self.functions.lookup("string_builder", &vis, &self.temp) match {
+        FnLookFound(_) => true
+        _ => false
+    }
+}
+
+fn check_holes(self: &Checker, interp: &InterpolatedStringExpr) {
+    for i in 0..interp.parts.len {
+        interp.parts[i] match {
+            Hole(h) => { let _h = check_expr(self, h.expr) }
+            Text(_) => {}
+        }
+    }
+}
+
 // `$sb"…"` - append each part into the existing builder; void. The
 // parser only produces an identifier target; anything else is visited so errors report, but gets no
 // desugar (lowering refuses the node).
@@ -7918,12 +7947,7 @@ fn check_interp_into(self: &Checker, interp: &InterpolatedStringExpr, target: &E
     }
     if tname.len == 0 {
         let _t = check_expr(self, target)
-        for i in 0..interp.parts.len {
-            interp.parts[i] match {
-                Hole(h) => { let _h = check_expr(self, h.expr) }
-                Text(_) => {}
-            }
-        }
+        check_holes(self, interp)
         return TY_VOID
     }
 
