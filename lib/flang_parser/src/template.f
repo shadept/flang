@@ -356,18 +356,18 @@ fn parse_string_holes(self: &TemplateParser, tok: Token, out: &UnmanagedList(Tem
 
 // Expand `nodes` into `sb`. The first evaluation error stops expansion and is returned (its span is
 // body-relative; the caller adds `base`).
-pub fn expand_template(env: &CtEnv, nodes: TemplateNode[], sb: &StringBuilder) Result((), CtError) {
+pub fn expand_template(cenv: &CtEnv, nodes: TemplateNode[], sb: &StringBuilder) Result((), CtError) {
     for &node in nodes {
-        expand_node(env, node, sb)?
+        expand_node(cenv, node, sb)?
     }
     return Ok(())
 }
 
-fn expand_node(env: &CtEnv, node: &TemplateNode, sb: &StringBuilder) Result((), CtError) {
+fn expand_node(cenv: &CtEnv, node: &TemplateNode, sb: &StringBuilder) Result((), CtError) {
     node.* match {
         Verbatim(text) => { sb.append(text) }
         Interp(it) => {
-            const v = ct_eval(env, &it.expr)?
+            const v = ct_eval(cenv, &it.expr)?
             if it.in_string {
                 let tmp = string_builder(16)
                 defer tmp.deinit()
@@ -378,7 +378,7 @@ fn expand_node(env: &CtEnv, node: &TemplateNode, sb: &StringBuilder) Result((), 
             }
         }
         Loop(lp) => {
-            const iterable = ct_eval(env, &lp.iterable)?
+            const iterable = ct_eval(cenv, &lp.iterable)?
             const items: CtValue[] = iterable match {
                 List(l) => l
                 _ => return Err(CtError {
@@ -387,21 +387,21 @@ fn expand_node(env: &CtEnv, node: &TemplateNode, sb: &StringBuilder) Result((), 
                     span = expr_span(&lp.iterable),
                 })
             }
-            const shadowed = env.bindings.remove(lp.var_name)
+            const shadowed = cenv.bindings.remove(lp.var_name)
             for item in items {
-                env.bindings[lp.var_name] = item
-                expand_template(env, lp.body, sb)?
+                cenv.bindings[lp.var_name] = item
+                expand_template(cenv, lp.body, sb)?
             }
             shadowed match {
-                Some(prev) => { env.bindings[lp.var_name] = prev }
-                None => { const _dropped = env.bindings.remove(lp.var_name) }
+                Some(prev) => { cenv.bindings[lp.var_name] = prev }
+                None => { const _dropped = cenv.bindings.remove(lp.var_name) }
             }
         }
         Cond(cd) => {
-            if ct_eval_condition(env, &cd.cond)? {
-                expand_template(env, cd.body, sb)?
+            if ct_eval_condition(cenv, &cd.cond)? {
+                expand_template(cenv, cd.body, sb)?
             } else {
-                expand_template(env, cd.else_body, sb)?
+                expand_template(cenv, cd.else_body, sb)?
             }
         }
     }
@@ -442,7 +442,7 @@ fn test_no_lookup(ctx: &u8, name: String) &TypeDecl? {
     return null
 }
 
-fn expand_for_test(body: String, env: &CtEnv, arena: &ArenaAllocator) OwnedString {
+fn expand_for_test(body: String, cenv: &CtEnv, arena: &ArenaAllocator) OwnedString {
     let alloc = arena.allocator()
     let diags: List(Diagnostic) = list(0, &alloc)
     defer diags.deinit()
@@ -450,7 +450,7 @@ fn expand_for_test(body: String, env: &CtEnv, arena: &ArenaAllocator) OwnedStrin
     assert_true(diags.len == 0, "template parse error")
     let sb = string_builder(64)
     defer sb.deinit()
-    expand_template(env, nodes, &sb) match {
+    expand_template(cenv, nodes, &sb) match {
         Ok(_) => {}
         Err(e) => {
             assert_true(false, e.code)
@@ -463,17 +463,17 @@ fn expand_for_test(body: String, env: &CtEnv, arena: &ArenaAllocator) OwnedStrin
 test "template: #for over a bound list with #(x) and \"#(x)\"" {
     let backing = arena_allocator(context.allocator)
     defer backing.deinit()
-    let env = test_env(&backing)
-    defer env.deinit()
+    let cenv = test_env(&backing)
+    defer cenv.deinit()
     let names: List(CtValue) = list(3)
     names.push(CtValue.S("x"))
     names.push(CtValue.S("y"))
     names.push(CtValue.S("z"))
-    env.bindings["names"] = ct_list(&env, names)
-    env.bindings["fType"] = CtValue.Ident("f32")
+    cenv.bindings["names"] = ct_list(&cenv, names)
+    cenv.bindings["fType"] = CtValue.Ident("f32")
     const out = expand_for_test(
         "type P = struct {\n#for f in names {\n  #(f): #(fType), \"#(f)\"\n}\n}",
-        &env,
+        &cenv,
         &backing,
     )
     defer out.deinit()
@@ -486,12 +486,12 @@ test "template: #for over a bound list with #(x) and \"#(x)\"" {
 test "template: #if / #elif / #else on the closed context and bindings" {
     let backing = arena_allocator(context.allocator)
     defer backing.deinit()
-    let env = test_env(&backing)
-    defer env.deinit()
-    env.bindings["n"] = CtValue.I(2)
+    let cenv = test_env(&backing)
+    defer cenv.deinit()
+    cenv.bindings["n"] = CtValue.I(2)
     const out = expand_for_test(
         "#if platform.os == \"windows\" {A} #elif n == 2 {B} #else {C}",
-        &env,
+        &cenv,
         &backing,
     )
     defer out.deinit()
@@ -501,10 +501,10 @@ test "template: #if / #elif / #else on the closed context and bindings" {
 test "template: string-literal hole escapes its value" {
     let backing = arena_allocator(context.allocator)
     defer backing.deinit()
-    let env = test_env(&backing)
-    defer env.deinit()
-    env.bindings["q"] = CtValue.S("say \"hi\"")
-    const out = expand_for_test("let s = \"#(q)!\"", &env, &backing)
+    let cenv = test_env(&backing)
+    defer cenv.deinit()
+    cenv.bindings["q"] = CtValue.S("say \"hi\"")
+    const out = expand_for_test("let s = \"#(q)!\"", &cenv, &backing)
     defer out.deinit()
     assert_true(out.view() == "let s = \"say \\\"hi\\\"!\"", "expansion text")
 }

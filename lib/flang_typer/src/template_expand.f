@@ -327,8 +327,8 @@ fn expand_one(
     }
     defer ectx.vis.deinit()
     const lookup: CtLookup = .{ ctx = &ectx as &u8, resolve = resolve_type_decl, name = no_name }
-    let env = ct_env(&chk.comptime, &arena, lookup)
-    defer env.deinit()
+    let cenv = ct_env(&chk.comptime, &arena, lookup)
+    defer cenv.deinit()
 
     // Bind parameters. A `Type` argument whose nominal is not collected yet parks the invocation
     // (another expansion may produce it).
@@ -337,7 +337,7 @@ fn expand_one(
         if param.variadic {
             let rest: List(CtValue) = list(inv.args.len - p)
             for i in p..inv.args.len {
-                bind_arg(chk, &env, &param, &inv.args[i], inv.name, &a) match {
+                bind_arg(chk, &cenv, &param, &inv.args[i], inv.name, &a) match {
                     Ok(v) => rest.push(v)
                     Err(o) => {
                         rest.deinit()
@@ -345,11 +345,11 @@ fn expand_one(
                     }
                 }
             }
-            env.bindings[param.name] = ct_list(&env, rest)
+            cenv.bindings[param.name] = ct_list(&cenv, rest)
             break
         }
-        bind_arg(chk, &env, &param, &inv.args[p], inv.name, &a) match {
-            Ok(v) => { env.bindings[param.name] = v }
+        bind_arg(chk, &cenv, &param, &inv.args[p], inv.name, &a) match {
+            Ok(v) => { cenv.bindings[param.name] = v }
             Err(o) => return o
         }
     }
@@ -366,7 +366,7 @@ fn expand_one(
     }
     let raw = string_builder(def.body.len, Some(&a))
     defer raw.deinit()
-    expand_template(&env, nodes, &raw) match {
+    expand_template(&cenv, nodes, &raw) match {
         Ok(_) => {}
         Err(e) => {
             const sp: SourceSpan = .{
@@ -439,7 +439,7 @@ fn expand_one(
 
 fn bind_arg(
     chk: &Checker,
-    env: &CtEnv,
+    cenv: &CtEnv,
     param: &GenParam,
     arg: &GenArg,
     gen_name: String,
@@ -463,7 +463,7 @@ fn bind_arg(
         return arg.* match {
             // Boxed: the match payload is a copy, and CtTypeInfo retains the pointer past this call
             // (FromSyntax).
-            TypeArg(te) => Ok(CtValue.TypeInfo(type_info_of(env, box(a, te))))
+            TypeArg(te) => Ok(CtValue.TypeInfo(type_info_of(cenv, box(a, te))))
             IdentArg(id) => {
                 if !type_is_collected(chk, id.name) {
                     return Err(Outcome.UnknownType)
@@ -474,7 +474,7 @@ fn bind_arg(
                     generic_args = [],
                     assoc_args = [],
                 })
-                Ok(CtValue.TypeInfo(type_info_of(env, box(a, named))))
+                Ok(CtValue.TypeInfo(type_info_of(cenv, box(a, named))))
             }
         }
     }

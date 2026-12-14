@@ -6931,8 +6931,8 @@ fn literal_flagged(self: &Checker, pl: &PendingLit) bool {
 // What a numeric literal may settle on: any numeric primitive, plus `char` for an integer literal
 // (a code point). `bool` is never one - that is the shape E2102 catches when a `$T` picks up
 // conflicting bindings (`same(1, true)`).
-fn literal_prim_ok(p: PrimitiveKind, is_float: bool) bool {
-    if is_float {
+fn literal_prim_ok(p: PrimitiveKind, float_literal: bool) bool {
+    if float_literal {
         return is_float(p)
     }
     return is_numeric(p) or p == PrimitiveKind.Char
@@ -11792,8 +11792,8 @@ fn resolve_call(
     }
 }
 
-// `foo(args)` - registry overloads win over value bindings, mirroring the reference checker's call
-// order; a value binding of function type is the fallback.
+// `foo(args)` - a local binding shadows any function of the same name, as it does in value
+// position; otherwise the registry overloads resolve it.
 fn resolve_direct_call(
     self: &Checker,
     call: &CallExpr,
@@ -11805,9 +11805,13 @@ fn resolve_direct_call(
 ) Ty? {
     let vis = fn_visibility(self)
     defer vis.deinit()
-    let cands = self.functions.lookup(ide.name, &vis, &self.temp) match {
-        FnLookFound(c) => Some(move c)
-        _ => null
+    const local = self.env.lookup(ide.name)
+    const shadowed = local.is_some() and !local.unwrap().is_type_param
+    let cands = if shadowed { null } else {
+        self.functions.lookup(ide.name, &vis, &self.temp) match {
+            FnLookFound(c) => Some(move c)
+            _ => null
+        }
     }
     cands match {
         Some(candidates) => {

@@ -193,16 +193,16 @@ pub fn deinit(self: move CtEnv) {
 }
 
 // `xs` as a list value, its elements copied into the environment's arena.
-pub fn ct_list(env: &CtEnv, xs: move List(CtValue)) CtValue {
-    let a = env.arena.allocator()
-    const out = env.arena.freeze(unmanaged_list(xs.as_slice(), &a))
+pub fn ct_list(cenv: &CtEnv, xs: move List(CtValue)) CtValue {
+    let a = cenv.arena.allocator()
+    const out = cenv.arena.freeze(unmanaged_list(xs.as_slice(), &a))
     xs.deinit()
     return CtValue.List(out)
 }
 
 // `sb`'s text copied into the environment's arena; the builder is released.
-fn ct_text(env: &CtEnv, sb: move StringBuilder) String {
-    const out = env.arena.copy_string(sb.as_view())
+fn ct_text(cenv: &CtEnv, sb: move StringBuilder) String {
+    const out = cenv.arena.copy_string(sb.as_view())
     sb.deinit()
     return out
 }
@@ -220,17 +220,17 @@ pub fn eval_condition(ctx: &ComptimeCtx, cond: &Expr) CtOutcome {
 pub fn eval_condition_with(ctx: &ComptimeCtx, lookup: CtLookup, cond: &Expr) CtOutcome {
     let arena = arena_allocator(context.allocator)
     defer arena.deinit()
-    let env = ct_env(ctx, &arena, lookup)
-    defer env.deinit()
-    return ct_eval_condition(&env, cond) match {
+    let cenv = ct_env(ctx, &arena, lookup)
+    defer cenv.deinit()
+    return ct_eval_condition(&cenv, cond) match {
         Ok(b) => CtOutcome.Active(b)
         Err(e) => CtOutcome.Invalid(move e)
     }
 }
 
 // A condition must be a bool (E2117); an optional must be unwrapped (E2118).
-pub fn ct_eval_condition(env: &CtEnv, cond: &Expr) Result(bool, CtError) {
-    const v = ct_eval(env, cond)?
+pub fn ct_eval_condition(cenv: &CtEnv, cond: &Expr) Result(bool, CtError) {
+    const v = ct_eval(cenv, cond)?
     return v match {
         B(b) => Ok(b)
         OptStr(_) => Err(CtError {
@@ -260,7 +260,7 @@ fn ct_err(code: String, message: move OwnedString, span: SourceSpan) Result(CtVa
 // Evaluation
 // ─────────────────────────────────────────────────────────────────────────
 
-pub fn ct_eval(env: &CtEnv, e: &Expr) Result(CtValue, CtError) {
+pub fn ct_eval(cenv: &CtEnv, e: &Expr) Result(CtValue, CtError) {
     return e.* match {
         Lit(l) => l.value match {
             Bool(b) => Ok(CtValue.B(b.value))
@@ -273,7 +273,7 @@ pub fn ct_eval(env: &CtEnv, e: &Expr) Result(CtValue, CtError) {
         }
         Identifier(id) => {
             // The binding stays the environment's; the value handed back is a copy of it.
-            env.bindings.get_ref(id.name) match {
+            cenv.bindings.get_ref(id.name) match {
                 Some(v) => return Ok(v.*)
                 None => {}
             }
@@ -286,20 +286,20 @@ pub fn ct_eval(env: &CtEnv, e: &Expr) Result(CtValue, CtError) {
             if id.name == "TypeKind" {
                 return Ok(CtValue.NsTypeKind)
             }
-            env.lookup.name(env.lookup.ctx, id.name, id.span) match {
+            cenv.lookup.name(cenv.lookup.ctx, id.name, id.span) match {
                 Some(v) => return Ok(move v)
                 None => {}
             }
             ct_err("E2116", $"unknown compile-time name `{id.name}`", id.span)
         }
         MemberAccess(ma) => {
-            const recv = ct_eval(env, ma.receiver)?
-            ct_member(env, &recv, ma.member, ma.span)
+            const recv = ct_eval(cenv, ma.receiver)?
+            ct_member(cenv, &recv, ma.member, ma.span)
         }
-        Index(ix) => ct_index(env, &ix)
-        Call(c) => ct_call(env, &c)
+        Index(ix) => ct_index(cenv, &ix)
+        Call(c) => ct_call(cenv, &c)
         Unary(u) => {
-            const operand = ct_eval(env, u.operand)?
+            const operand = ct_eval(cenv, u.operand)?
             u.op match {
                 Not => operand match {
                     B(b) => Ok(CtValue.B(!b))
@@ -313,11 +313,11 @@ pub fn ct_eval(env: &CtEnv, e: &Expr) Result(CtValue, CtError) {
             }
         }
         Coalesce(c) => {
-            const lhs = ct_eval(env, c.lhs)?
+            const lhs = ct_eval(cenv, c.lhs)?
             lhs match {
                 OptStr(opt) => opt match {
                     Some(v) => Ok(CtValue.S(v))
-                    None => ct_eval(env, c.rhs)
+                    None => ct_eval(cenv, c.rhs)
                 }
                 _ => ct_err(
                     "E2118",
@@ -326,14 +326,14 @@ pub fn ct_eval(env: &CtEnv, e: &Expr) Result(CtValue, CtError) {
                 )
             }
         }
-        Binary(b) => ct_eval_binary(env, &b)
+        Binary(b) => ct_eval_binary(cenv, &b)
         _ => ct_err("E2118", $"expression form not allowed at compile time", expr_span(e))
     }
 }
 
-fn ct_eval_binary(env: &CtEnv, b: &BinaryExpr) Result(CtValue, CtError) {
-    const l = ct_eval(env, b.lhs)?
-    const r = ct_eval(env, b.rhs)?
+fn ct_eval_binary(cenv: &CtEnv, b: &BinaryExpr) Result(CtValue, CtError) {
+    const l = ct_eval(cenv, b.lhs)?
+    const r = ct_eval(cenv, b.rhs)?
 
     if is_optional(&l) or is_optional(&r) {
         return ct_err("E2118", $"optional value must be unwrapped with `??` before use", b.span)
@@ -397,7 +397,7 @@ fn ct_eval_binary(env: &CtEnv, b: &BinaryExpr) Result(CtValue, CtError) {
                 let sb = string_builder(x.len + y.len)
                 sb.append(x)
                 sb.append(y)
-                return Ok(CtValue.S(ct_text(env, sb)))
+                return Ok(CtValue.S(ct_text(cenv, sb)))
             }
             _ => {}
         }
@@ -437,14 +437,14 @@ fn binary_op_text(op: BinaryOp) String {
     }
 }
 
-fn ct_index(env: &CtEnv, ix: &IndexExpr) Result(CtValue, CtError) {
-    const recv = ct_eval(env, ix.receiver)?
+fn ct_index(cenv: &CtEnv, ix: &IndexExpr) Result(CtValue, CtError) {
+    const recv = ct_eval(cenv, ix.receiver)?
     // Slices: `list[a..b]`, `list[a..]`, `list[..b]`.
     ix.index.* match {
-        Range(rg) => return ct_slice(env, &recv, &rg, ix.span)
+        Range(rg) => return ct_slice(cenv, &recv, &rg, ix.span)
         _ => {}
     }
-    const key = ct_eval(env, ix.index)?
+    const key = ct_eval(cenv, ix.index)?
     return recv match {
         NsEnv => key match {
             S(k) => Ok(CtValue.OptStr(env(k)))
@@ -463,7 +463,7 @@ fn ct_index(env: &CtEnv, ix: &IndexExpr) Result(CtValue, CtError) {
     }
 }
 
-fn ct_slice(env: &CtEnv, recv: &CtValue, rg: &RangeExpr, span: SourceSpan) Result(CtValue, CtError) {
+fn ct_slice(cenv: &CtEnv, recv: &CtValue, rg: &RangeExpr, span: SourceSpan) Result(CtValue, CtError) {
     const items: CtValue[] = recv.* match {
         List(l) => l
         _ => return ct_err("E2118", $"cannot slice {describe(recv)}", span)
@@ -471,12 +471,12 @@ fn ct_slice(env: &CtEnv, recv: &CtValue, rg: &RangeExpr, span: SourceSpan) Resul
     let start: i64 = 0
     let end: i64 = items.len as i64
     rg.start match {
-        Some(s) => start = ct_expect_int(env, s)?
+        Some(s) => start = ct_expect_int(cenv, s)?
         None => {}
     }
     rg.end match {
         Some(e) => {
-            end = ct_expect_int(env, e)?
+            end = ct_expect_int(cenv, e)?
             if rg.inclusive {
                 end = end + 1
             }
@@ -489,8 +489,8 @@ fn ct_slice(env: &CtEnv, recv: &CtValue, rg: &RangeExpr, span: SourceSpan) Resul
     return Ok(CtValue.List(items[(start as usize)..(end as usize)]))
 }
 
-fn ct_expect_int(env: &CtEnv, e: &Expr) Result(i64, CtError) {
-    const v = ct_eval(env, e)?
+fn ct_expect_int(cenv: &CtEnv, e: &Expr) Result(i64, CtError) {
+    const v = ct_eval(cenv, e)?
     return v match {
         I(i) => Ok(i)
         _ => Err(CtError {
@@ -504,7 +504,7 @@ fn ct_expect_int(env: &CtEnv, e: &Expr) Result(i64, CtError) {
 // Builtin functions: `type_info(T)` (a type's info; identity on a template's `Type` parameter),
 // `type_of(v)` (a value's type, in `#if` only), `type_named("Name")`, `lower`, `snake_case`,
 // `pascal_case`.
-fn ct_call(env: &CtEnv, c: &CallExpr) Result(CtValue, CtError) {
+fn ct_call(cenv: &CtEnv, c: &CallExpr) Result(CtValue, CtError) {
     const name: String = c.callee.* match {
         Identifier(id) => id.name
         _ => return ct_err("E2118", $"only builtin functions can be called at compile time", c.span)
@@ -516,7 +516,7 @@ fn ct_call(env: &CtEnv, c: &CallExpr) Result(CtValue, CtError) {
         Positional(e) => e
         Named(_) => return ct_err("E2118", $"`{name}` takes a positional argument", c.span)
     }
-    const arg = ct_eval(env, arg_expr)?
+    const arg = ct_eval(cenv, arg_expr)?
     const arg_span = expr_span(arg_expr)
     if name == "type_info" {
         return arg match {
@@ -549,8 +549,8 @@ fn ct_call(env: &CtEnv, c: &CallExpr) Result(CtValue, CtError) {
                 arg_span,
             )
         }
-        env.lookup.resolve(env.lookup.ctx, tn) match {
-            Some(td) => return Ok(CtValue.TypeInfo(type_info_of_decl(env, td)))
+        cenv.lookup.resolve(cenv.lookup.ctx, tn) match {
+            Some(td) => return Ok(CtValue.TypeInfo(type_info_of_decl(cenv, td)))
             None => return ct_err("E2003", $"Unknown type `{tn}`", c.span)
         }
     }
@@ -564,34 +564,39 @@ fn ct_call(env: &CtEnv, c: &CallExpr) Result(CtValue, CtError) {
         )
     }
     if name == "lower" {
-        return Ok(CtValue.S(lower_case(env, text)))
+        return Ok(CtValue.S(lower_case(cenv, text)))
     }
     if name == "snake_case" {
-        return Ok(CtValue.S(snake_case(env, text)))
+        return Ok(CtValue.S(snake_case(cenv, text)))
     }
     if name == "pascal_case" {
-        return Ok(CtValue.S(pascal_case(env, text)))
+        return Ok(CtValue.S(pascal_case(cenv, text)))
     }
     return ct_err("E2116", $"unknown compile-time function `{name}`", c.span)
 }
 
-fn ct_member(env: &CtEnv, recv: &CtValue, member: String, span: SourceSpan) Result(CtValue, CtError) {
+fn ct_member(
+    cenv: &CtEnv,
+    recv: &CtValue,
+    member: String,
+    span: SourceSpan,
+) Result(CtValue, CtError) {
     return recv.* match {
         NsPlatform => {
             if member == "os" {
-                return Ok(CtValue.S(env.ctx.os))
+                return Ok(CtValue.S(cenv.ctx.os))
             }
             if member == "arch" {
-                return Ok(CtValue.S(env.ctx.arch))
+                return Ok(CtValue.S(cenv.ctx.arch))
             }
             ct_err("E2116", $"unknown compile-time member `{member}`", span)
         }
         NsRuntime => {
             if member == "testing" {
-                return Ok(CtValue.B(env.ctx.testing))
+                return Ok(CtValue.B(cenv.ctx.testing))
             }
             if member == "release" {
-                return Ok(CtValue.B(env.ctx.release))
+                return Ok(CtValue.B(cenv.ctx.release))
             }
             if member == "env" {
                 return Ok(CtValue.NsEnv)
@@ -619,7 +624,7 @@ fn ct_member(env: &CtEnv, recv: &CtValue, member: String, span: SourceSpan) Resu
             }
             ct_err("E2116", $"unknown compile-time member `{member}`", span)
         }
-        TypeInfo(t) => ct_type_member(env, &t, member, span)
+        TypeInfo(t) => ct_type_member(cenv, &t, member, span)
         Value(_) => ct_err(
             "E2116",
             $"cannot access member `{member}` on a value (`type_of(value)` is its type)",
@@ -630,7 +635,7 @@ fn ct_member(env: &CtEnv, recv: &CtValue, member: String, span: SourceSpan) Resu
                 return Ok(CtValue.S(f.name))
             }
             if member == "type_info" {
-                return Ok(CtValue.TypeInfo(type_info_of(env, f.type_expr)))
+                return Ok(CtValue.TypeInfo(type_info_of(cenv, f.type_expr)))
             }
             if member == "offset" {
                 return ct_err(
@@ -652,7 +657,7 @@ fn ct_member(env: &CtEnv, recv: &CtValue, member: String, span: SourceSpan) Resu
                 return Ok(CtValue.S(p.name))
             }
             if member == "type_info" {
-                return Ok(CtValue.TypeInfo(type_info_of(env, p.type_expr)))
+                return Ok(CtValue.TypeInfo(type_info_of(cenv, p.type_expr)))
             }
             ct_err("E2116", $"cannot access member `{member}` on a parameter", span)
         }
@@ -680,7 +685,7 @@ fn ct_member(env: &CtEnv, recv: &CtValue, member: String, span: SourceSpan) Resu
 
 // `core.rtti.TypeInfo` members, derived from the declaration's syntax.
 fn ct_type_member(
-    env: &CtEnv,
+    cenv: &CtEnv,
     t: &CtTypeInfo,
     member: String,
     span: SourceSpan,
@@ -727,19 +732,19 @@ fn ct_type_member(
         return Ok(CtValue.List(none))
     }
     if member == "fields" {
-        return Ok(ct_list(env, type_fields(env, t)))
+        return Ok(ct_list(cenv, type_fields(cenv, t)))
     }
     if member == "variants" {
-        return Ok(ct_list(env, type_variants(env, t)))
+        return Ok(ct_list(cenv, type_variants(cenv, t)))
     }
     if member == "params" {
-        return Ok(ct_list(env, type_params(env, t)))
+        return Ok(ct_list(cenv, type_params(cenv, t)))
     }
     if member == "return_type" {
         const fn_te = type_function_syntax(t)
         fn_te match {
             Some(f) => f.return_type match {
-                Some(rt) => return Ok(CtValue.TypeInfo(type_info_of(env, rt)))
+                Some(rt) => return Ok(CtValue.TypeInfo(type_info_of(cenv, rt)))
                 None => return Ok(CtValue.TypeInfo(void_type_info()))
             }
             None => return ct_err("E2118", $"`{t.name}` is not a function type", span)
@@ -752,7 +757,7 @@ fn ct_type_member(
 // TypeInfo from declaration syntax
 // ─────────────────────────────────────────────────────────────────────────
 
-pub fn type_info_of_decl(env: &CtEnv, td: &TypeDecl) CtTypeInfo {
+pub fn type_info_of_decl(cenv: &CtEnv, td: &TypeDecl) CtTypeInfo {
     return td.body match {
         AnonStruct(st) => CtTypeInfo {
             name = td.name,
@@ -767,44 +772,44 @@ pub fn type_info_of_decl(env: &CtEnv, td: &TypeDecl) CtTypeInfo {
             copyable = null,
         }
         // `type X = Y` alias: the alias resolves to its target's shape.
-        _ => type_info_of(env, td.body)
+        _ => type_info_of(cenv, td.body)
     }
 }
 
-pub fn type_info_of(env: &CtEnv, te: &TypeExpr) CtTypeInfo {
+pub fn type_info_of(cenv: &CtEnv, te: &TypeExpr) CtTypeInfo {
     return te.* match {
         Named(n) => {
             if n.generic_args.len == 0 {
-                env.lookup.resolve(env.lookup.ctx, n.name) match {
-                    Some(td) => return type_info_of_decl(env, td)
+                cenv.lookup.resolve(cenv.lookup.ctx, n.name) match {
+                    Some(td) => return type_info_of_decl(cenv, td)
                     None => {}
                 }
                 if is_primitive_name(n.name) {
                     return unsourced_type_info(n.name, KIND_PRIMITIVE)
                 }
             }
-            unsourced_type_info(spell_type(env, te), -1)
+            unsourced_type_info(spell_type(cenv, te), -1)
         }
         Function(_) => CtTypeInfo {
-            name = spell_type(env, te),
+            name = spell_type(cenv, te),
             kind = KIND_FUNCTION,
             source = CtTypeSource.FromSyntax(te),
             copyable = null,
         }
-        Array(_) => unsourced_type_info(spell_type(env, te), KIND_ARRAY)
+        Array(_) => unsourced_type_info(spell_type(cenv, te), KIND_ARRAY)
         AnonStruct(_) => CtTypeInfo {
-            name = spell_type(env, te),
+            name = spell_type(cenv, te),
             kind = KIND_STRUCT,
             source = CtTypeSource.FromSyntax(te),
             copyable = null,
         }
         AnonEnum(_) => CtTypeInfo {
-            name = spell_type(env, te),
+            name = spell_type(cenv, te),
             kind = KIND_ENUM,
             source = CtTypeSource.FromSyntax(te),
             copyable = null,
         }
-        _ => unsourced_type_info(spell_type(env, te), -1)
+        _ => unsourced_type_info(spell_type(cenv, te), -1)
     }
 }
 
@@ -839,7 +844,7 @@ fn type_function_syntax(t: &CtTypeInfo) &FunctionType? {
     }
 }
 
-fn type_fields(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
+fn type_fields(cenv: &CtEnv, t: &CtTypeInfo) List(CtValue) {
     let out: List(CtValue) = list(0)
     const te = type_syntax(t)
     te match {
@@ -856,7 +861,7 @@ fn type_fields(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
     return out
 }
 
-fn type_variants(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
+fn type_variants(cenv: &CtEnv, t: &CtTypeInfo) List(CtValue) {
     let out: List(CtValue) = list(0)
     const te = type_syntax(t)
     te match {
@@ -873,7 +878,7 @@ fn type_variants(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
     return out
 }
 
-fn type_params(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
+fn type_params(cenv: &CtEnv, t: &CtTypeInfo) List(CtValue) {
     let out: List(CtValue) = list(0)
     const f = type_function_syntax(t)
     f match {
@@ -887,7 +892,7 @@ fn type_params(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
                     let sb = string_builder(4)
                     sb.append('_')
                     sb.append(i as i64)
-                    pname = ct_text(env, sb)
+                    pname = ct_text(cenv, sb)
                 }
                 out.push(CtValue.Param(CtParam { name = pname, type_expr = &fnty.params[i] }))
             }
@@ -898,10 +903,10 @@ fn type_params(env: &CtEnv, t: &CtTypeInfo) List(CtValue) {
 }
 
 // The spelled type, re-parseable as a type expression.
-pub fn spell_type(env: &CtEnv, te: &TypeExpr) String {
+pub fn spell_type(cenv: &CtEnv, te: &TypeExpr) String {
     let sb = string_builder(16)
     spell_type_into(&sb, te)
-    return ct_text(env, sb)
+    return ct_text(cenv, sb)
 }
 
 pub fn spell_type_into(sb: &StringBuilder, te: &TypeExpr) {
@@ -1151,15 +1156,15 @@ fn as_kind(v: &CtValue) i32? {
     }
 }
 
-fn lower_case(env: &CtEnv, text: String) String {
+fn lower_case(cenv: &CtEnv, text: String) String {
     let sb = string_builder(text.len)
     for c in text.as_raw_bytes() {
         sb.append_byte(if c >= 'A' as u8 and c <= 'Z' as u8 { c + 32 } else { c })
     }
-    return ct_text(env, sb)
+    return ct_text(cenv, sb)
 }
 
-fn snake_case(env: &CtEnv, text: String) String {
+fn snake_case(cenv: &CtEnv, text: String) String {
     let sb = string_builder(text.len + 4)
     for c in text.as_raw_bytes() {
         if c >= 'A' as u8 and c <= 'Z' as u8 {
@@ -1171,10 +1176,10 @@ fn snake_case(env: &CtEnv, text: String) String {
             sb.append_byte(c)
         }
     }
-    return ct_text(env, sb)
+    return ct_text(cenv, sb)
 }
 
-fn pascal_case(env: &CtEnv, text: String) String {
+fn pascal_case(cenv: &CtEnv, text: String) String {
     let sb = string_builder(text.len)
     let capitalize = true
     for c in text.as_raw_bytes() {
@@ -1185,7 +1190,7 @@ fn pascal_case(env: &CtEnv, text: String) String {
         sb.append_byte(if capitalize and c >= 'a' as u8 and c <= 'z' as u8 { c - 32 } else { c })
         capitalize = false
     }
-    return ct_text(env, sb)
+    return ct_text(cenv, sb)
 }
 
 // ─────────────────────────────────────────────────────────────────────────

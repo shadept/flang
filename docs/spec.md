@@ -175,7 +175,7 @@ pub fn main() i32 {
 Any block may declare types with the module-level form, directives included: a function or test body, a nested `{ }`, a loop body, an `if`/`match` arm block, a lambda body (RFC-046).
 
 - A block-scoped type is visible throughout its block, above and below its declaration, and in every block nested in it, never outside it. Two declarations of one name in the same block are **E2005**.
-- A name resolves from the innermost block outward, then at module level. An inner declaration shadows an outer one, and a module-level type of the same name. A block-scoped enum's bare variants resolve exactly where the enum does.
+- A name resolves from the innermost block outward, then at module level. An inner declaration shadows an outer one, and a module-level type of the same name. A local or parameter shadows a function of the same name too, in call position as in value position: `stop(1)` calls the local `stop`. A block-scoped enum's bare variants resolve exactly where the enum does.
 - `pub` is not valid in a block (**E2164**).
 - A block-scoped type may be generic, and may name its function's `$T` parameters. Each instantiation of the function has its own copy: the type takes those parameters ahead of its own, filled from the bindings in scope wherever it is named.
 - Each declaration is its own nominal type: two blocks declaring `Event` declare two types. Diagnostics and `type_info(T).name` show the declared name.
