@@ -496,15 +496,17 @@ pub fn main() i32 {
     defer listener.close()
     concurrent(max_concurrency = 1024) {
         loop {
-            const accepted = select {
-                on(listener.accept()) { it }
-                on(wait_signal(Signal.Interrupt)) { Err(IoError.Cancelled) }
+            const accepted: Result(TcpStream, IoError)? = select {
+                on(listener.accept()) { r => Some(move r) }
+                on(wait_signal(Signal.Interrupt)) { _ => null }
             }
-            const conn = accepted match {
-                Ok(c) => c
-                Err(_) => break                       // Ctrl-C
+            const result = accepted ?? break          // Ctrl-C
+            result match {
+                Ok(c) => scope.launch(c) { c => serve(c) }
+                Err(_) => {                           // out of descriptors: wait for a client to leave
+                    let _slept = sleep(milliseconds(100)).await()
+                }
             }
-            scope.launch(conn) { c => serve(c) }
         }
         scope.cancel()                                // every connection's read returns Cancelled
     }
@@ -517,6 +519,8 @@ It exercises the following:
 - At most 1024 connections at once.
 - Each connection's stream moved into its task.
 - A `select` over an IO operation and a signal.
+- A failed accept, such as one out of descriptors, waits briefly and accepts again; the listener
+  stays ready meanwhile, so retrying at once would spin.
 - Ctrl-C ends the accept loop, and cancelling the scope makes every connection's `read` return
   `Cancelled`, so their defers close the sockets.
 - The scope joins every connection before `main` returns.
