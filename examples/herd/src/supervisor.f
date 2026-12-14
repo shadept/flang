@@ -93,7 +93,9 @@ fn run_once(app: &App, stopping: &Channel(()), emit: fn(String)) i32? {
         }
         if code.is_none() and !context.job.is_cancelled() {
             stop(&child, app.grace_period, emit)
-            stop_reading(&output, emit)
+            if !context.job.is_cancelled() {
+                stop_reading(&output, emit)
+            }
         }
         let _output = output.await()
         code
