@@ -89,7 +89,8 @@ pub fn format(self: ManifestError, w: Writer, spec: String) {
 
 // Parse a flang.toml manifest. Missing `[project]` fields fall back to defaults (`kind = exe`,
 // `source = "src/**/*.f"`, `output = "build"`); callers that require a field validate it
-// themselves. Unknown sections and keys are ignored.
+// themselves. Unknown sections and keys are ignored. Every project except the stdlib's own has
+// `std.prelude` among its global imports, unless `[imports].std` is false.
 pub fn parse_project(text: String) Result(Project, ManifestError) {
     const parsed = parse_toml(text)
     if parsed.is_err() {
@@ -203,8 +204,13 @@ fn read_manifest(self: &ManifestReader, proj: &Project, doc: &Value) {
         self.read_fmt(proj, fmt.unwrap())
     }
     const imports = self.section(doc, "imports")
+    let std = true
     if imports.is_some() {
         self.replace_strings(&proj.global_imports, imports.unwrap(), "global", "imports.global")
+        std = self.read_flag(imports.unwrap(), "std", "imports.std") ?? true
+    }
+    if std and !is_stdlib(proj.name.view()) {
+        add_global(&proj.global_imports, "std.prelude")
     }
     const build = self.section(doc, "build")
     if build.is_some() {
@@ -287,6 +293,30 @@ fn read_platform(
     self.replace_strings(&pc.libs, t.unwrap(), "libs", field)
     self.replace_strings(&pc.cflags, t.unwrap(), "cflags", field)
     self.replace_strings(&pc.ldflags, t.unwrap(), "ldflags", field)
+}
+
+// The bool under `key`, or null when absent or (recorded as wrong) not a bool.
+fn read_flag(self: &ManifestReader, t: &Value, key: String, field: String) bool? {
+    const v = t.get(key) ?? return null
+    const b = v.as_bool()
+    if b.is_none() {
+        self.mismatch(field)
+    }
+    return b
+}
+
+// The standard library's own projects, which the std prelude is built from.
+fn is_stdlib(name: String) bool {
+    return name == "std" or name == "core"
+}
+
+fn add_global(globals: &List(OwnedString), module: String) {
+    for &g in globals {
+        if g.view() == module {
+            return
+        }
+    }
+    globals.push(from_view(module))
 }
 
 // Overwrites `dest` with the string under `key`, when there is one.
@@ -375,6 +405,37 @@ test "parses project metadata, deps, build config and imports" {
 
     assert_eq(p.global_imports.len, 1 as usize, "one global import")
     assert_true(p.global_imports[0].view() == "std.prelude", "global import value")
+}
+
+test "a project imports the std prelude unless it opts out or is the stdlib" {
+    let plain = parse_project("[project]\nname = \"x\"\n").unwrap()
+    defer plain.deinit()
+    assert_eq(plain.global_imports.len, 1 as usize, "one global import by default")
+    assert_true(plain.global_imports[0].view() == "std.prelude", "the std prelude")
+
+    let extra = parse_project(
+        "[project]\nname = \"x\"\n[imports]\nglobal = [\"app.util\"]\n",
+    ).unwrap()
+    defer extra.deinit()
+    assert_eq(extra.global_imports.len, 2 as usize, "listed globals keep the std prelude")
+
+    let out = parse_project("[project]\nname = \"x\"\n[imports]\nstd = false\n").unwrap()
+    defer out.deinit()
+    assert_eq(out.global_imports.len, 0 as usize, "opted out")
+
+    let stdlib = parse_project("[project]\nname = \"std\"\n").unwrap()
+    defer stdlib.deinit()
+    assert_eq(stdlib.global_imports.len, 0 as usize, "the stdlib has no prelude")
+
+    const wrong = parse_project("[project]\nname = \"x\"\n[imports]\nstd = \"no\"\n")
+    const is_wrong = wrong match {
+        Err(e) => e match { WrongType(f) => f == "imports.std", else => false }
+        Ok(p) => {
+            p.deinit()
+            false
+        }
+    }
+    assert_true(is_wrong, "a non-bool opt-out is a wrong type")
 }
 
 test "collects [fmt] entries with values as text" {

@@ -177,7 +177,7 @@ test "a re-check that carries a pass keeps what it reported" {
     // unresolved and `seed_stdlib` a no-op, so the module set is exactly what the override
     // supplies.
     let proj = parse_project(
-        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n",
+        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n[imports]\nstd = false\n",
     ).unwrap()
     defer proj.deinit()
     let ctx = resolve_ctx(&proj, "")

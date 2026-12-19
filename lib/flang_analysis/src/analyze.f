@@ -1082,6 +1082,8 @@ fn tested_unit(source: String, tests: bool) AnalyzedProject {
 name = \"p\"
 kind = \"exe\"
 source = \"src/**/*.f\"
+[imports]
+std = false
 ",
     ).unwrap()
     defer proj.deinit()
@@ -1128,7 +1130,7 @@ test \"t\" { let _v = helper() }
 
 test "one file reached under two spellings loads once" {
     let proj = parse_project(
-        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n",
+        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n[imports]\nstd = false\n",
     ).unwrap()
     defer proj.deinit()
     let ctx = resolve_ctx(&proj, "")
@@ -1151,7 +1153,7 @@ test "an edit adds, removes and leaves declarations alone" {
     // A declaration the edit does not touch answers to the id it already had, across an insertion
     // above it, a removal beside it, and a use of the removed name.
     let proj = parse_project(
-        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n",
+        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n[imports]\nstd = false\n",
     ).unwrap()
     defer proj.deinit()
     let ctx = resolve_ctx(&proj, "")

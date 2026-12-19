@@ -2,7 +2,3 @@
 name = "chess-fen"
 version = "0.1.0"
 kind = "exe"
-
-[imports]
-global = ["std.prelude"]
-

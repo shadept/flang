@@ -1032,11 +1032,17 @@ fn analyzed(source: String, manifest: String) AnalyzedProject {
 }
 
 fn exe_unit(source: String) AnalyzedProject {
-    return analyzed(source, "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n")
+    return analyzed(
+        source,
+        "[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"src/**/*.f\"\n[imports]\nstd = false\n",
+    )
 }
 
 fn lib_unit(source: String) AnalyzedProject {
-    return analyzed(source, "[project]\nname = \"p\"\nkind = \"lib\"\nsource = \"src/**/*.f\"\n")
+    return analyzed(
+        source,
+        "[project]\nname = \"p\"\nkind = \"lib\"\nsource = \"src/**/*.f\"\n[imports]\nstd = false\n",
+    )
 }
 
 // A project whose `import p.leaf` resolves to the committed fixture module (fixtures/leaf.f), for
@@ -1045,7 +1051,7 @@ fn lib_unit(source: String) AnalyzedProject {
 // `flang test` runs are launched from the repo root or from this library's directory.
 fn analyzed_fixture(source: String) AnalyzedProject {
     const root = if exists("fixtures/leaf.f") { "fixtures" } else { "lib/flang_analysis/fixtures" }
-    const manifest = $"[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"{root}/**/*.f\"\n"
+    const manifest = $"[project]\nname = \"p\"\nkind = \"exe\"\nsource = \"{root}/**/*.f\"\n[imports]\nstd = false\n"
     defer manifest.deinit()
     let proj = parse_project(manifest.view()).unwrap()
     defer proj.deinit()

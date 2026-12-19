@@ -24,7 +24,7 @@ Lookup is filtered through this set: `FunctionRegistry.Lookup` and `TypeRegistry
 
 Generic body checking pushes the call-site module onto `InferenceContext.SpecializationCallers`. `GetVisibleModules()` unions this stack with the current module's visibility, so a generic body can dispatch to user-defined overloads imported by the caller (e.g. UFCS extensions) even when the generic's defining module does not import them.
 
-Module origin (`Stdlib`, `Project`, `External`) is tagged at load time in `ModuleOrigins` and used to scope project-level features. `flang.toml [imports].global` lists modules that are injected as implicit private imports into every `Project`-origin file; stdlib and (future) third-party modules are unaffected.
+Module origin (`Stdlib`, `Project`, `External`) is tagged at load time in `ModuleOrigins` and used to scope project-level features. `flang.toml [imports].global` lists modules that are injected as implicit private imports into every `Project`-origin file, and the manifest reader adds `std.prelude` to that list unless `[imports].std = false` or the project is the stdlib's own; stdlib and (future) third-party modules are unaffected.
 
 ### Project kind (`[project].kind`)
 
