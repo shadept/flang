@@ -99,5 +99,6 @@ it was replaced before it shipped.
 | [050](050-pointers-never-own.md) | Pointers never own | language | SH-136 |
 | [051](051-anonymous-enums.md) | Anonymous enums: `A \| B` composes error types | language | SH-149 |
 | [052](052-process-control.md) | Process control: portable signals, subprocesses as units, and stats | stdlib | SH-168 |
+| [053](053-receiver-module-lookup.md) | Dot calls and operators find the receiver type's functions without an import | language | SH-190 |
 | [098](098-context-across-libraries.md) | Context across separately compiled libraries | compiler | SH-18 |
 | [099](099-stack-pointers-are-frame-bound.md) | Stack pointers are frame-bound | language | SH-69 |
